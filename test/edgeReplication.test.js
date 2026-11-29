@@ -210,6 +210,54 @@ test("a sequence gap is repaired from the website manifest in order, never skipp
   } finally { t.cleanup(); }
 });
 
+function attestedImport(root) {
+  const dir = path.join(root, "legacy", "l1_" + "a".repeat(40));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "attestation.json"), JSON.stringify({ schemaVersion: 1, complete: true, totals: { matched: 4 } }));
+}
+const attestedId = (n) => "at_" + String(n).repeat(40).slice(0, 40);
+
+test("batches held through the legacy import are recorded in sequence, never downloaded again", async () => {
+  const t = setup();
+  try {
+    const chain = t.server.add(makeChain({ count: 4 }));
+    attestedImport(t.root);
+    t.server.attested.set(chain[0].batchId, attestedId(1));
+    t.server.attested.set(chain[1].batchId, attestedId(2));
+    const result = await t.pass();
+    assert.equal(result.status, "ok", JSON.stringify(result));
+    assert.equal(result.heldByLegacy, 2);
+    assert.equal(t.server.count("batches/" + chain[0].batchId), 0, "attested batch 1 is not downloaded");
+    assert.equal(t.server.count("batches/" + chain[1].batchId), 0, "attested batch 2 is not downloaded");
+    const lines = manifestLines(t.root);
+    assert.deepEqual(lines.map((line) => [line.sequence, line.heldBy ?? "v2"]), [[1, "legacy"], [2, "legacy"], [3, "v2"], [4, "v2"]]);
+    assert.equal(lines[0].receiptId, attestedId(1));
+    assert.deepEqual([...t.server.receipts.keys()].sort(), [chain[2].batchId, chain[3].batchId].sort(), "only downloaded batches are acked");
+    const verified = await verifyStore(t.root);
+    assert.equal(verified.ok, true, JSON.stringify(verified.errors));
+    assert.equal(verified.heldByLegacy, 2);
+    assert.equal(verified.batches, 2);
+    // A later pass changes nothing.
+    const again = await t.pass();
+    assert.equal(again.heldByLegacy, 0);
+    assert.equal(manifestLines(t.root).length, 4);
+  } finally { t.cleanup(); }
+});
+
+test("an attested receipt without a completed local import is downloaded normally", async () => {
+  const t = setup();
+  try {
+    const chain = t.server.add(makeChain({ count: 3 }));
+    t.server.attested.set(chain[0].batchId, attestedId(1));
+    t.server.forcedLeases = [chain[2].batchId];
+    const result = await t.pass({ maxBatches: 1 });
+    assert.equal(result.status, "ok", JSON.stringify(result));
+    assert.equal(result.heldByLegacy, 0);
+    assert.equal(result.gapFilled, 2);
+    assert.ok(manifestLines(t.root).every((line) => line.heldBy === undefined));
+  } finally { t.cleanup(); }
+});
+
 test("an unrepairable gap or malformed website manifest stores nothing out of order", async () => {
   const t = setup();
   try {

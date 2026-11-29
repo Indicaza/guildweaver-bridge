@@ -56,8 +56,12 @@ export function createFakeArchiveServer({ now = () => Date.now(), replicaId = "r
   };
 
   const liveLease = (batchId) => [...server.leases.values()].find((lease) => lease.batchId === batchId && Date.parse(lease.expiresAt) > now());
+  // `server.attested`: batchId → attested receipt id (the replica holds the
+  // batch through a legacy import); listed in the manifest like the website.
+  server.attested = new Map();
   const header = (batch) => ({ batchId: batch.batchId, sha256: batch.sha256, recordCount: batch.recordCount, bytes: batch.gzip.length,
-    dataset: batch.dataset, partition: batch.partition, sequence: batch.sequence, prevBatchId: batch.prevBatchId });
+    dataset: batch.dataset, partition: batch.partition, sequence: batch.sequence, prevBatchId: batch.prevBatchId,
+    seqFrom: batch.body.seqFrom, seqTo: batch.body.seqTo, kind: batch.body.kind, createdAt: batch.body.createdAt });
 
   server.fetch = async (url, init = {}) => {
     const parsed = new URL(url);
@@ -87,7 +91,7 @@ export function createFakeArchiveServer({ now = () => Date.now(), replicaId = "r
       if (!Number.isInteger(body?.max) || body.max < 1 || body.max > protocol.LIMITS.maxLeasesPerRequest) return json({ error: "invalid_request" }, 400);
       let chosen;
       if (server.forcedLeases) { chosen = server.forcedLeases.slice(0, body.max); server.forcedLeases = null; }
-      else chosen = server.order.filter((id) => !server.receipts.has(id) && !liveLease(id)).slice(0, body.max);
+      else chosen = server.order.filter((id) => !server.receipts.has(id) && !server.attested.has(id) && !liveLease(id)).slice(0, body.max);
       const leases = chosen.map((id) => {
         const lease = { leaseId: "lease_" + ++leaseCounter, ...header(server.batches.get(id)), expiresAt: new Date(now() + 600_000).toISOString() };
         server.leases.set(lease.leaseId, lease);
@@ -172,7 +176,9 @@ export function createFakeArchiveServer({ now = () => Date.now(), replicaId = "r
       const after = Number(q.get("afterSequence"));
       const batches = server.order.map((id) => server.batches.get(id))
         .filter((batch) => batch.dataset === q.get("dataset") && batch.partition.market === q.get("market") && batch.partition.source === q.get("source") && batch.sequence > after)
-        .sort((a, b) => a.sequence - b.sequence).slice(0, 500).map(header);
+        .sort((a, b) => a.sequence - b.sequence).slice(0, 500).map((batch) => ({ ...header(batch),
+          receipt: server.attested.has(batch.batchId) ? { kind: "attested", receiptId: server.attested.get(batch.batchId) }
+            : server.receipts.has(batch.batchId) ? { kind: "ack", receiptId: server.receipts.get(batch.batchId) } : null }));
       return json({ batches, next: null });
     }
     if (route === "status" && method === "GET") {

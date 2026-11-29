@@ -46,7 +46,20 @@ function assertPartition(dataset, partition) {
   }
 }
 
+// A batch this replica holds through its legacy import (the website's
+// manifest said so: an `attested` receipt). It has no v2 file; its records
+// are in legacy/<import-id>/, verified when imported and by gw archive verify.
+const ATTESTED_RECEIPT = /^at_[a-f0-9]{40}$/;
+export const heldByLegacy = (header) => header?.heldBy === "legacy";
+
 export function validManifestHeader(header) {
+  if (heldByLegacy(header)) {
+    return Boolean(isBatchId(header.batchId) && HEX64.test(header.sha256) && Number.isSafeInteger(header.recordCount) && header.recordCount >= 0 &&
+      DATASETS[header.dataset] && header.partition && SOURCES.includes(header.partition.source) && typeof header.partition.market === "string" &&
+      Number.isSafeInteger(header.sequence) && header.sequence >= 1 && (header.sequence === 1 ? header.prevBatchId === null : isBatchId(header.prevBatchId)) &&
+      Number.isSafeInteger(header.seqFrom) && Number.isSafeInteger(header.seqTo) && header.file === undefined && header.bytes === 0 &&
+      typeof header.receiptId === "string" && ATTESTED_RECEIPT.test(header.receiptId));
+  }
   return Boolean(header && typeof header === "object" && isBatchId(header.batchId) && HEX64.test(header.sha256) &&
     Number.isSafeInteger(header.recordCount) && header.recordCount >= 0 && DATASETS[header.dataset] &&
     header.partition && SOURCES.includes(header.partition.source) && typeof header.partition.market === "string" &&
@@ -254,6 +267,26 @@ export function openStore(root, { now = Date.now } = {}) {
     return header;
   }
 
+  // Records a batch the website says this replica already holds through a
+  // legacy attestation, in sequence, without downloading it. Continuity is
+  // checked on the website's header exactly as for a downloaded batch.
+  function recordHeldByLegacy(remote, dataset, partition) {
+    if (!Number.isSafeInteger(remote.seqFrom) || !Number.isSafeInteger(remote.seqTo) || !ATTESTED_RECEIPT.test(remote.receipt?.receiptId ?? "")) {
+      throw new ArchiveStoreError("manifest_malformed", "Website header for " + remote.batchId + " cannot be recorded as held by the legacy import");
+    }
+    const previous = lastVerified(dataset, partition);
+    const header = {
+      batchId: remote.batchId, sha256: remote.sha256, recordCount: remote.recordCount, dataset, partition,
+      sequence: remote.sequence, prevBatchId: remote.prevBatchId, seqFrom: remote.seqFrom, seqTo: remote.seqTo, kind: remote.kind,
+      createdAt: remote.createdAt, heldBy: "legacy", receiptId: remote.receipt.receiptId, bytes: 0, storedAt: new Date(now()).toISOString(),
+    };
+    assertContinuity(previous, header);
+    fs.mkdirSync(join(...partitionRel(dataset, partition)), { recursive: true });
+    appendDurable(manifestPath(dataset, partition), JSON.stringify(header) + "\n");
+    lastByPartition.set(partitionKey(dataset, partition), header);
+    return header;
+  }
+
   // Replaces a corrupt stored file with a freshly verified copy of the same batch.
   function repair(temporary, header) {
     const destination = absolute(header.file);
@@ -264,13 +297,13 @@ export function openStore(root, { now = Date.now } = {}) {
   function lock() { return acquireFileLock(join("state", "pass.lock")); }
 
   return { root, init, readReplica, bindReplica, readState, writeState, emptyState, cleanTmp, tmpPath, lastVerified, headerAt,
-    readStoredBatch, persist, repair, lock, manifestPath, absolute, partitionRel, statePath };
+    readStoredBatch, persist, recordHeldByLegacy, repair, lock, manifestPath, absolute, partitionRel, statePath };
 }
 
 // Full local verification: every batch file's checksums, every record
 // checksum, per-partition continuity, manifest/file agreement and counts.
 export async function verifyStore(root) {
-  const report = { root, partitions: 0, batches: 0, records: 0, bytes: 0, errors: [], orphans: [], ignoredTmp: 0, ok: false };
+  const report = { root, partitions: 0, batches: 0, records: 0, bytes: 0, heldByLegacy: 0, errors: [], orphans: [], ignoredTmp: 0, ok: false };
   const v2 = path.join(root, "v2");
   if (!fs.existsSync(path.join(root, "replica.json"))) {
     report.errors.push("No archive replica at " + root + " (replica.json missing)");
@@ -310,10 +343,18 @@ async function verifyPartition(root, dataset, source, slug, report) {
         let header;
         try { header = JSON.parse(line); } catch { header = null; }
         if (!validManifestHeader(header) || header.dataset !== dataset || header.partition.source !== source || marketSlug(header.partition.market) !== slug ||
-            !header.file.startsWith(relDir + "/") || !header.file.endsWith("/" + batchFileName(header.sequence, header.batchId))) {
+            (!heldByLegacy(header) && (!header.file.startsWith(relDir + "/") || !header.file.endsWith("/" + batchFileName(header.sequence, header.batchId))))) {
           fail("malformed manifest line " + lineNo);
           broken = true;
           break;
+        }
+        if (heldByLegacy(header)) {
+          // No v2 file: the records are in the legacy import (checked by the caller).
+          report.heldByLegacy++;
+          try { assertContinuity(previous, { ...header, dataset }); }
+          catch { fail("continuity broken at sequence " + header.sequence); }
+          previous = { ...header, dataset };
+          continue;
         }
         listed.add(header.file);
         let batch;
