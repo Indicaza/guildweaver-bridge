@@ -118,6 +118,11 @@ export async function replicaCommand(config, args, { fetchImpl = fetch, log = co
     if (!settings.root || !fs.existsSync(settings.root)) throw new Error("No local archive at " + settings.root + ". Use archive verify --dir DIRECTORY for a v1 export.");
     const report = await verifyStore(settings.root);
     report.legacy = verifyLegacyImports(settings.root);
+    // Batches held through the legacy import are only as good as the import.
+    if (report.heldByLegacy > 0 && !report.legacy.some((entry) => entry.ok)) {
+      report.errors.push(report.heldByLegacy + " batches are recorded as held by a legacy import, but no legacy import verifies");
+      report.ok = false;
+    }
     report.complete = report.ok && report.legacy.every((entry) => entry.ok);
     log(JSON.stringify(report, null, 2));
     return report;

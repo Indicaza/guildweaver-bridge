@@ -19,7 +19,8 @@ import { ArchiveProtocolError, LIMITS, PROTOCOL, assertContinuity, decodeBatch }
 import { createReplicaClient, ReplicaError } from "./client.js";
 import { freeBytes } from "./fsutil.js";
 import { readArchiveSettings } from "./settings.js";
-import { ArchiveStoreError, openStore } from "./store.js";
+import { listLegacyImports } from "./legacyImport.js";
+import { ArchiveStoreError, heldByLegacy, openStore } from "./store.js";
 
 let packageVersion = null;
 export function bridgeVersion() {
@@ -57,7 +58,7 @@ export async function runReplicationPass({
   store.init({ website: config.holdfastUrl });
   const release = store.lock();
   if (!release) return { status: "busy", message: "Another archive operation is running on this root." };
-  const report = { status: "ok", downloaded: 0, reacked: 0, duplicates: 0, gapFilled: 0, acked: 0, rejected: [], skipped: [], errors: [], diskFull: false, pausedForWow: false, more: false, pollAfterSeconds: null, retryInMs: null };
+  const report = { status: "ok", downloaded: 0, reacked: 0, duplicates: 0, gapFilled: 0, heldByLegacy: 0, acked: 0, rejected: [], skipped: [], errors: [], diskFull: false, pausedForWow: false, more: false, pollAfterSeconds: null, retryInMs: null };
   let state;
   try {
     store.cleanTmp();
@@ -199,6 +200,12 @@ function queueAck(state, lease, header, save) {
   save();
 }
 
+// Only a completed, attested legacy import lets a batch be recorded without
+// downloading it.
+function hasAttestedImport(store) {
+  return listLegacyImports(store.root).some((entry) => entry.attested);
+}
+
 function sameIdentity(a, b) {
   return a.batchId === b.batchId && a.sha256 === b.sha256 && a.recordCount === b.recordCount;
 }
@@ -213,6 +220,11 @@ async function processLease({ client, store, state, lease, report, save, progres
     const stored = lease.sequence === lastSequence ? last : await store.headerAt(lease.dataset, partition, lease.sequence);
     if (!stored || !sameIdentity(stored, lease)) {
       throw new ArchiveStoreError("partition_conflict", "Server batch " + lease.batchId + " conflicts with the locally verified sequence " + lease.sequence + "; not acknowledged. Run gw archive verify.");
+    }
+    if (heldByLegacy(stored)) {
+      // Held through the legacy import; the website already has its receipt.
+      report.duplicates++;
+      return;
     }
     try { store.readStoredBatch(stored); } catch {
       // Local file damaged: fetch a fresh copy, verify it, replace the file.
@@ -240,6 +252,15 @@ async function processLease({ client, store, state, lease, report, save, progres
           break;
         }
         if (header.sequence !== after + 1 || (previous && header.prevBatchId !== previous.batchId)) throw new ReplicaError("sequence_gap", "Website manifest is not contiguous");
+        if (header.receipt?.kind === "attested" && hasAttestedImport(store)) {
+          // The website holds an attested receipt for this replica: every record
+          // is in the verified legacy import. Record it in sequence; no download.
+          previous = store.recordHeldByLegacy(header, lease.dataset, partition);
+          report.heldByLegacy++;
+          progress({ stage: "held_by_legacy", batchId: header.batchId, sequence: header.sequence });
+          after = header.sequence;
+          continue;
+        }
         const expected = { ...header, dataset: lease.dataset, partition, bytes: header.bytes ?? LIMITS.maxBatchCompressedBytes };
         previous = await fetchAndPersist({ client, store, state, lease: null, expected, previous, report, save, progress, settings, free });
         report.gapFilled++;

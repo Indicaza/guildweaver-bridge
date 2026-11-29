@@ -80,9 +80,13 @@ export function validLease(lease) {
     int(lease.sequence, 1) && (lease.sequence === 1 ? lease.prevBatchId === null : isBatchId(lease.prevBatchId)));
 }
 
+// `receipt` (optional): what this replica already holds, per the website.
+const validReceipt = (receipt) => receipt === undefined || receipt === null ||
+  (typeof receipt === "object" && ["ack", "attested"].includes(receipt.kind) && typeof receipt.receiptId === "string" && receipt.receiptId.length <= 64);
+
 export function validRemoteHeader(header) {
   return Boolean(header && typeof header === "object" && isBatchId(header.batchId) && HEX64.test(header.sha256) && int(header.recordCount) &&
-    int(header.sequence, 1) && (header.sequence === 1 ? header.prevBatchId === null : isBatchId(header.prevBatchId)));
+    int(header.sequence, 1) && (header.sequence === 1 ? header.prevBatchId === null : isBatchId(header.prevBatchId)) && validReceipt(header.receipt));
 }
 
 export function createReplicaClient({ config, credentials, fetchImpl = fetch, signal, now = Date.now, timeoutMs = 20_000, downloadTimeoutMs = 120_000 }) {
