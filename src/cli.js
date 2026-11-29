@@ -12,6 +12,7 @@ import process from "node:process";
 
 import { ensureAddonCurrent } from "./addonManager.js";
 import { runArchiveCommand } from "./archive.js";
+import { createReplicationService } from "./archive/replication.js";
 import { installCli } from "./cli/install.js";
 import {
   backgroundStatus as nativeBackgroundStatus,
@@ -423,8 +424,14 @@ async function main() {
       void run({ reconcileState });
     }, config.pollIntervalMs);
     const addonUpdateTimer = setInterval(updateAddon, config.addonUpdateIntervalMs);
+    // Opt-in edge archive replica: own timer and fetch, never the telemetry
+    // backpressure; does nothing at all unless `gw archive enable` was run.
+    const archiveReplication = createReplicationService({ config, log: (message) => console.log(message) });
+    try { if (archiveReplication.start()) console.log("Archive replication enabled; syncing in the background."); }
+    catch (error) { console.error("Archive replication unavailable: " + error.message); }
 
     const clearWatchTimers = () => {
+      void archiveReplication.stop();
       clearInterval(syncTimer);
       clearInterval(addonUpdateTimer);
       if (bridgeUpdateTimer) clearInterval(bridgeUpdateTimer);
@@ -488,6 +495,10 @@ async function main() {
 
     void startAgent(config, async (operation, args, progress) => {
       if (operation === "ping" && Array.isArray(args) && args.length === 0) return { ready: !stopping, commit: runningCommit, pid: process.pid };
+      if (operation === "archive" && Array.isArray(args) && args.length === 1 && ["reload", "status"].includes(args[0])) {
+        if (args[0] === "reload" && !stopping) await archiveReplication.reload();
+        return archiveReplication.status();
+      }
       if (stopping || manualInFlight || syncInFlight || addonUpdateInFlight || bridgeUpdatePromise) throw new Error("Bridge busy; retry in a moment.");
       if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) throw new Error("Invalid command arguments");
       manualInFlight = true;

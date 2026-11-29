@@ -4,6 +4,7 @@ import path from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { readCredentials } from "./pairing.js";
 import { archiveHttp, queuedArchivePage } from "./archiveTransport.js";
+import { replicaCommand, replicationEnabled } from "./archive/commands.js";
 
 const HELD_DATASETS = ["market-current", "market-hourly", "market-daily", "market-weekly", "market-monthly-all"];
 const DATASETS = new Set([...HELD_DATASETS, "market-monthly"]);
@@ -95,9 +96,14 @@ function scanArchive(directory, descriptor) {
   return { pages: files.length, cursor, rows, bytes, complete, cursors, chainSha256: chain.digest("hex") };
 }
 
-export async function runArchiveCommand(config, args, { fetchImpl = fetch, log = console.log, progress = () => {}, signal, sleepImpl, now, random } = {}) {
+export async function runArchiveCommand(config, args, { fetchImpl = fetch, log = console.log, progress = () => {}, signal, sleepImpl, now, random, statfs, notifyAgent } = {}) {
   const command = args[0];
-  if (!["status", "pull", "verify", "pull-all", "verify-all"].includes(command)) throw new Error("Use archive status, pull, verify, pull-all or verify-all");
+  if (!["status", "pull", "verify", "pull-all", "verify-all", "sync", "enable", "disable", "import"].includes(command)) {
+    throw new Error("Use archive status, sync, verify, enable, disable, import, pull, pull-all or verify-all");
+  }
+  if (["sync", "enable", "disable", "import"].includes(command) || (command === "verify" && !args.includes("--dir"))) {
+    return replicaCommand(config, args, { fetchImpl, log, progress, signal, now, random, statfs, notifyAgent });
+  }
   const options = parseOptions(args.slice(1));
   if (command === "verify-all") {
     if (!options["--dir"] || Object.keys(options).some(key => !["--dir", "--config"].includes(key))) throw new Error("Use archive verify-all --dir DIRECTORY");
@@ -116,13 +122,16 @@ export async function runArchiveCommand(config, args, { fetchImpl = fetch, log =
   }
 
   if (command === "status" && Object.keys(options).some(key => key !== "--config")) throw new Error("Archive status does not accept export options");
+  if (command === "status" && replicationEnabled(config)) return replicaCommand(config, ["status"], { fetchImpl, log, signal, statfs, now, withLegacyStatus: true });
   const credentials = readCredentials(config.credentialsPath);
   if (!credentials) throw new Error("Pair this computer first, then authorize it in the Guildweaver admin console.");
   if (command === "status") {
     const { response, data } = await archiveHttp(config, credentials, "status", { fetchImpl, signal });
     if (!response.ok) throw new Error("Archive status failed (HTTP " + response.status + ")");
-    log(JSON.stringify(data, null, 2));
-    return data;
+    const replication = await replicaCommand(config, ["status"], { fetchImpl, signal, statfs, now, log: () => {} });
+    const report = { ...data, replication };
+    log(JSON.stringify(report, null, 2));
+    return report;
   }
 
   const mode = options["--mode"] || "safe";
@@ -243,12 +252,30 @@ function openTransfer(directory, website, status) {
   return plan;
 }
 
-function verifyTransfer(directory, { finalize = false } = {}) {
-  const plan = JSON.parse(fs.readFileSync(path.join(directory, "transfer.json"), "utf8"));
-  if (plan.schemaVersion !== 1 || typeof plan.website !== "string" || !validHold(plan.holdId) || !Array.isArray(plan.entries)) throw new Error("Invalid transfer plan");
+// Validates a parsed transfer.json: it must be exactly the plan this bridge
+// would have produced, so every entry.directory is a safe derived path.
+export function validateTransferPlan(plan) {
+  if (!plan || typeof plan !== "object" || plan.schemaVersion !== 1 || typeof plan.website !== "string" || !validHold(plan.holdId) || !Array.isArray(plan.entries) ||
+      plan.entries.some(entry => !entry || typeof entry.market !== "string")) throw new Error("Invalid transfer plan");
   const markets = [...new Set(plan.entries.map(entry => entry.market))].map(key => ({ key }));
   const expected = transferPlan(plan.website, { enabled: true, hold: { id: plan.holdId }, markets, marketsTruncated: false, datasets: HELD_DATASETS });
   if (JSON.stringify(expected) !== JSON.stringify(plan)) throw new Error("Invalid transfer plan entries");
+  return plan;
+}
+
+// Rows of one verified transfer entry, page by page (bounded memory per page).
+export function* transferEntryRows(directory, entry) {
+  const sub = path.join(directory, ...entry.directory.split("/"));
+  const files = fs.readdirSync(sub).filter(name => /^batch-\d{6}\.json\.gz$/.test(name)).sort();
+  for (const name of files) yield* readPage(path.join(sub, name)).batch.rows;
+}
+
+export const V1_PAGE_LIMIT_BYTES = MAX_PAGE_BYTES;
+
+export function verifyTransfer(directory, { finalize = false } = {}) {
+  let plan;
+  try { plan = JSON.parse(fs.readFileSync(path.join(directory, "transfer.json"), "utf8")); } catch (error) { throw new Error(error?.code === "ENOENT" ? "transfer.json missing" : "Invalid transfer plan"); }
+  validateTransferPlan(plan);
   let complete = 0, pages = 0, rows = 0, bytes = 0;
   const pending = [];
   const chains = [];

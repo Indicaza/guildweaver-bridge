@@ -333,7 +333,45 @@ node src/cli.js archive status
 node src/cli.js archive pull --dataset market-monthly --market MARKET_KEY --out /existing/archive/batch-001.json.gz
 ```
 
-The status command lists authorization, available dataset names and market keys. A pull requests at most 200 rows, verifies the server SHA-256 checksum and writes a compressed, versioned JSON batch to an explicitly chosen, previously nonexistent file. Pass the printed nextCursor to --cursor and use a different output filename to continue. market-current contains live price summaries; market-monthly contains finalized monthly aggregates. Current data can change between pages; this is not a consistent full backup. No background archive polling, automatic deletion, retention acknowledgement, or production database replacement is performed. Do not use these exports as the sole disaster recovery backup.
+The status command lists authorization, available dataset names and market keys. A pull requests at most 200 rows, verifies the server SHA-256 checksum and writes a compressed, versioned JSON batch to an explicitly chosen, previously nonexistent file. Pass the printed nextCursor to --cursor and use a different output filename to continue. market-current contains live price summaries; market-monthly contains finalized monthly aggregates. Current data can change between pages; this is not a consistent full backup. These manual commands perform no background polling, automatic deletion, retention acknowledgement, or production database replacement (the separate, opt-in edge replica is described below). Do not use these exports as the sole disaster recovery backup.
+
+## Edge archive replica (gw-archive/2, research devices only)
+
+Archive replication is **off by default**. With it off, the bridge makes no archive requests and does no archive disk work; ordinary users are unaffected. A site administrator grants the research-device permission to a paired computer in the admin console; that computer then opts in:
+
+```sh
+gw archive enable                      # or: gw archive enable --root D:\GuildweaverArchive
+gw archive status
+gw archive sync                        # optional: one bounded pass now
+gw archive verify                      # whole local replica + legacy imports
+gw archive disable                     # stop; local files are kept
+```
+
+`enable`/`disable` persist the choice in `<app data>/archive-settings.json` and tell a running background bridge to reload. The archive root is `archive.root` in `guildweaver-bridge.json`, else `$GUILDWEAVER_DATA_ROOT/archive`, else `<app data>/archive`. Optional config keys under `archive`: `root`, `reserveBytes` (free space kept on the drive; default 2 GiB), `minPollSeconds` (default 60), `maxBatchesPerPass` (background, default 32), `foregroundMaxBatches` (default 256), `startDelaySeconds` (default 30), `pauseWhileWowRunning` (default true).
+
+The background service runs on its own low-priority timer with its own HTTP client, one download at a time, and never shares the telemetry backpressure, so a slow or unavailable archive server cannot delay telemetry, wishlist sync or bridge updates. While World of Warcraft is running it only heartbeats. Each batch is downloaded to `tmp/` under the protocol's 1.5 MiB limit, verified (`decodeBatch`: batch checksum, identity, every record checksum, counts), checked for continuity with the partition's previous verified batch (gaps are filled in order from the website manifest, never skipped), fsynced, renamed into place and appended to the partition manifest — and only then acknowledged. After a crash, stored batches are re-acknowledged from disk without downloading. A revoked device or permission stops replication until `gw archive enable` is run again; `protocol_unsupported` pauses it until the bridge is updated; busy or unreachable servers are retried with exponential backoff and jitter honoring Retry-After. If free space falls below the reserve, downloads stop, heartbeats continue, and `gw archive status` explains what to do.
+
+Local layout (see ARCHIVE_PROTOCOL.md "Bridge"; the root's own README.md documents every dataset):
+
+```
+<root>/README.md  replica.json  state/sync.json  tmp/
+<root>/v2/<dataset>/<source>/<market-slug>/<YYYY-MM>/<sequence>-<batchId>.json.gz
+<root>/v2/<dataset>/<source>/<market-slug>/manifest.jsonl
+<root>/legacy/<import-id>/archive/…  report.json  attestation.json
+```
+
+`<sequence>` is zero-padded to nine digits so files sort in chain order. `<market-slug>` is a readable prefix plus 16 hex characters of the market key's SHA-256 (the same rule as v1 transfer directories).
+
+### Importing an existing v1 transfer
+
+A complete `gw archive pull-all` directory, or a ZIP copy of one, can be imported without downloading those records again:
+
+```sh
+gw archive import "D:\GuildweaverData\archive\transfer-01"
+gw archive import transfer-01.zip
+```
+
+The files are copied unchanged under `legacy/<import-id>/archive/`, re-verified with the v1 verifier (page checksums, cursor chains and the `verified.json` receipt), and then submitted to the website as `(key, dataSha256)` attestations, at most 2,000 per request. Only records the website finds unchanged count toward replication; everything else is downloaded normally later. The import id is derived from the content, so importing the same archive twice (as a directory or ZIP) adds nothing; an interrupted attestation resumes. ZIP files are read by a bounded built-in reader that rejects path traversal, absolute paths, drive letters, backslashes, symlinks and other non-regular entries, encryption, duplicate names, overlapping entries, excessive entry counts or sizes, and compression bombs (inflation is capped at each entry's declared size and CRC-checked).
 
 ## Guildweaver command center
 

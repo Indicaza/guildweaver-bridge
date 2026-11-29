@@ -117,7 +117,15 @@ async function main() {
   if (command === "archive") {
     if (rest.length === 0) {
       heading("Archive");
-      rows([["gw archive status", "Check device authorization and markets"], ["gw archive pull", "Export verified pages into an explicit file or directory"], ["gw archive verify", "Validate a local archive directory"], ["gw archive pull-all", "Transfer all market history under an archive hold"], ["gw archive verify-all", "Verify a complete local market transfer"]]);
+      rows([["gw archive status", "Replica state, authorization, disk space and last error"],
+        ["gw archive enable [--root DIR]", "Opt this research device into background replication"],
+        ["gw archive disable", "Stop background replication (local files are kept)"],
+        ["gw archive sync", "Run one bounded replication pass now"],
+        ["gw archive verify", "Verify the whole local replica (or --dir DIR for a v1 export)"],
+        ["gw archive import PATH", "Import a verified v1 transfer (directory or .zip) by attestation"],
+        ["gw archive pull", "Export verified pages into an explicit file or directory"],
+        ["gw archive pull-all", "Transfer all market history under an archive hold"],
+        ["gw archive verify-all", "Verify a complete local market transfer"]]);
       return;
     }
     const renderer = createArchiveProgress({ json });

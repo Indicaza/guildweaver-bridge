@@ -1,0 +1,48 @@
+{
+  "protocol": "gw-archive/2",
+  "batches": [
+    {
+      "file": "hourly-seq1.json.gz",
+      "batchId": "b2_6408b324e4303c5bc542defa6b6eeed906516491",
+      "sha256": "6408b324e4303c5bc542defa6b6eeed90651649195450fe5b6f0a288d05e7389",
+      "recordCount": 2,
+      "sequence": 1
+    },
+    {
+      "file": "hourly-seq2.json.gz",
+      "batchId": "b2_b2c5a1c06149972f3a3fa61fe0fd4e4a92be575a",
+      "sha256": "b2c5a1c06149972f3a3fa61fe0fd4e4a92be575a210b1c5a2519a2481e050064",
+      "recordCount": 1,
+      "sequence": 2
+    },
+    {
+      "file": "raw-seq1.json.gz",
+      "batchId": "b2_e50663bbd48055a4ad24c1d5678e52366f257014",
+      "sha256": "e50663bbd48055a4ad24c1d5678e52366f257014d682326a7fce9dba77d3f9eb",
+      "recordCount": 1,
+      "sequence": 1
+    }
+  ],
+  "legacy": {
+    "dataset": "market-hourly",
+    "row": {
+      "market_key": "us-1234-alliance",
+      "item_key": "i:2592",
+      "source_type": "official_api",
+      "hour": 492000,
+      "first_at": 1771200060,
+      "last_at": 1771203000,
+      "samples": 2,
+      "min_low": 290,
+      "min_close": 300,
+      "typical_close": 305,
+      "quantity_low": 4,
+      "quantity_high": 9,
+      "quantity_close": 7,
+      "listings_close": 3
+    },
+    "v2Dataset": "ah-hourly",
+    "key": "agg:i:2592|492000",
+    "dataSha256": "6de76ca3e92bc9ed62b5968660b7556c0a5aca05a0693758e3b3f228ec95489f"
+  }
+}
