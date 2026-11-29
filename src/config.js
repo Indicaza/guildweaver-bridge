@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseArchiveConfig } from "./archive/settings.js";
 
 const DEFAULT_HOLDFAST_URL = "https://holdfast-tddi.onrender.com";
 const UPDATE_CHANNELS = new Set(["edge", "beta", "stable"]);
@@ -99,6 +100,8 @@ export function loadConfig(configPath = "guildweaver-bridge.json") {
     ),
     launchAgentPath: configuredLaunchAgentPath,
     configPath: fs.existsSync(resolved) ? resolved : null,
+    // Edge archive replication (src/archive/). Off unless explicitly enabled.
+    archive: parseArchiveConfig(parsed.archive ?? {}, dataDirectory),
   };
 
   if (!config.holdfastUrl) {
