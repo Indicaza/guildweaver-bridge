@@ -25,10 +25,24 @@ export function createArchiveProgress({ stream = process.stderr, json = false } 
     else if (event.stage === "saved") line = green("✓") + " Saved · " + counts;
     else if (event.stage === "complete") line = green("✓") + " Export complete · " + counts;
     else if (event.stage === "paused") line = warn("◆") + " Export paused · rerun to resume · " + counts;
+    // gw-archive/2 replica sync and legacy import.
+    else if (event.stage === "replica") line = gold("◆") + " Replica " + event.replicaId + " · checking leases";
+    else if (event.stage === "download") line = gold("◆") + " Downloading batch " + event.sequence + " · " + event.batchId.slice(0, 15);
+    else if (event.stage === "stored") line = green("✓") + " Verified and stored · " + event.dataset + " · " + event.market + " #" + event.sequence + " · " + (event.records ?? 0).toLocaleString("en-US") + " records · " + size(event.bytes);
+    else if (event.stage === "duplicate") line = muted("↳") + " Already stored · " + event.batchId.slice(0, 15) + " · re-acknowledging";
+    else if (event.stage === "gap") line = warn("↻") + " Filling sequence gap " + event.from + "–" + event.to;
+    else if (event.stage === "acked") line = green("✓") + " Acknowledged " + event.count + (event.pending ? " · " + event.pending + " pending" : "");
+    else if (event.stage === "skipped") line = warn("!") + " Skipped " + event.batchId.slice(0, 15) + " · " + event.message;
+    else if (event.stage === "disk" || event.stage === "sync-error") line = warn("!") + " " + event.message;
+    else if (event.stage === "synced") line = green("✓") + " Archive sync pass complete · " + (event.downloaded ?? 0) + " downloaded · " + (event.acked ?? 0) + " acknowledged" + (event.more ? " · more available" : "");
+    else if (event.stage === "sync-incomplete") line = warn("◆") + " Archive sync pass ended early · see gw archive status";
+    else if (event.stage === "import-copy") line = gold("◆") + " Copying legacy archive · " + event.source;
+    else if (event.stage === "import-verified") line = green("✓") + " Legacy archive verified · " + (event.rows ?? 0).toLocaleString("en-US") + " rows · " + event.importId;
+    else if (event.stage === "attest") line = gold("◆") + " Attesting " + event.records + " records · " + event.market + " · " + event.dataset;
     else return;
     if (line === last) return;
     last = line;
-    const durable = ["dataset", "resume", "complete", "paused"].includes(event.stage) || (event.stage === "saved" && (event.pages === 1 || event.pages % 10 === 0));
+    const durable = ["dataset", "resume", "complete", "paused", "stored", "gap", "skipped", "disk", "sync-error", "synced", "sync-incomplete", "import-verified"].includes(event.stage) || (event.stage === "saved" && (event.pages === 1 || event.pages % 10 === 0));
     if (stream.isTTY) {
       clear();
       stream.write(line + (durable ? "\n" : ""));

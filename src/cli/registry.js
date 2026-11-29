@@ -6,7 +6,7 @@ export const COMMANDS = [
   ["dev report", "Print a sanitized JSON diagnostic report"],
   ["status", "Show local bridge and pairing health"],
   ["pair", "Connect this computer"],
-  ["archive", "Manual archive status and exports"],
+  ["archive", "Archive replica status, sync, import and manual exports"],
   ["logs", "View recent bridge logs"],
   ["dev on|off", "Enable or disable detailed upload tracing"],
   ["dev trace ID", "Find correlated local upload events"],

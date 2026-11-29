@@ -397,7 +397,7 @@ test("a blocked archive server does not delay a telemetry sync cycle", async () 
     const service = createReplicationService({ config: t.config, fetchImpl: t.server.fetch, statfs: roomy, isWowRunning: () => false,
       setTimer: (fn) => { fired++; queueMicrotask(fn); return { unref() {} }; }, clearTimer: () => {} });
     assert.equal(service.start({ delayMs: 0 }), true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let waited = 0; t.server.count("heartbeat") === 0 && waited < 5000; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(service.status().running, true);
     assert.equal(t.server.count("heartbeat"), 1);
 

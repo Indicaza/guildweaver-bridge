@@ -340,6 +340,9 @@ export function createReplicationService({
       await this.stop();
       return this.start({ delayMs: 1000 });
     },
-    status() { return { active, running: Boolean(running), lastResult }; },
+    status() {
+      return { active, running: Boolean(running), lastStatus: lastResult?.status ?? null,
+        lastError: lastResult?.errors?.at(-1)?.message?.slice(0, 300) ?? lastResult?.halted?.message?.slice(0, 300) ?? null };
+    },
   };
 }
