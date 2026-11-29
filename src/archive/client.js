@@ -63,6 +63,9 @@ function classify(response, data, route, now) {
   if (TRANSIENT.has(response.status)) {
     return new ReplicaError(code, "Archive server busy or unavailable (HTTP " + response.status + ")", { status: response.status, kind: "transient", retryAfterMs: retry });
   }
+  if (response.status === 404 && route === "heartbeat") {
+    return new ReplicaError("archive_v2_unavailable", "The website does not offer gw-archive/2 replication yet; retrying later.", { status: 404, kind: "request", retryAfterMs: retry });
+  }
   return new ReplicaError(code, "Archive " + route + " request failed (HTTP " + response.status + (data?.error ? ", " + code : "") + ")", { status: response.status, kind: "request", retryAfterMs: retry });
 }
 

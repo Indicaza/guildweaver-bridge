@@ -333,7 +333,7 @@ node src/cli.js archive status
 node src/cli.js archive pull --dataset market-monthly --market MARKET_KEY --out /existing/archive/batch-001.json.gz
 ```
 
-The status command lists authorization, available dataset names and market keys. A pull requests at most 200 rows, verifies the server SHA-256 checksum and writes a compressed, versioned JSON batch to an explicitly chosen, previously nonexistent file. Pass the printed nextCursor to --cursor and use a different output filename to continue. market-current contains live price summaries; market-monthly contains finalized monthly aggregates. Current data can change between pages; this is not a consistent full backup. No background archive polling, automatic deletion, retention acknowledgement, or production database replacement is performed. Do not use these exports as the sole disaster recovery backup.
+The status command lists authorization, available dataset names and market keys. A pull requests at most 200 rows, verifies the server SHA-256 checksum and writes a compressed, versioned JSON batch to an explicitly chosen, previously nonexistent file. Pass the printed nextCursor to --cursor and use a different output filename to continue. market-current contains live price summaries; market-monthly contains finalized monthly aggregates. Current data can change between pages; this is not a consistent full backup. These manual commands perform no background polling, automatic deletion, retention acknowledgement, or production database replacement (the separate, opt-in edge replica is described below). Do not use these exports as the sole disaster recovery backup.
 
 ## Edge archive replica (gw-archive/2, research devices only)
 
