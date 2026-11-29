@@ -45,6 +45,12 @@ export function createFakeArchiveServer({ now = () => Date.now(), replicaId = "r
     loseAckResponses: 0, forcedLeases: null, serveWithoutLease: true, malformedManifest: false, pollAfterSeconds: 60,
     add(chain) { for (const batch of chain) { this.batches.set(batch.batchId, batch); this.order.push(batch.batchId); } return chain; },
     fail(route, status, body = {}, headers = {}, times = 1) { this.failures.push({ route, status, body, headers, times }); },
+    // A production restart that loses every lease (ids gone); batches and
+    // receipts are durable. Acks naming a forgotten lease are still accepted,
+    // as holdfast accepts them when the bytes match.
+    restart() { this.leases.clear(); this.restarts = (this.restarts ?? 0) + 1; },
+    // Called with each ack entry before it is recorded (lifecycle invariants).
+    beforeAck: null,
     count(route, method) { return this.calls.filter((call) => call.route === route && (!method || call.method === method)).length; },
     fetch: null,
   };
@@ -66,6 +72,7 @@ export function createFakeArchiveServer({ now = () => Date.now(), replicaId = "r
     if (failure) {
       failure.times--;
       if (failure.status === "network") throw new TypeError("fetch failed");
+      if (failure.status === "timeout") throw new DOMException("The operation timed out.", "TimeoutError");
       return json(failure.body, failure.status, failure.headers);
     }
     if (server.revoked) return json({ error: "replica_revoked" }, 403);
@@ -131,6 +138,7 @@ export function createFakeArchiveServer({ now = () => Date.now(), replicaId = "r
       if (!Array.isArray(body?.acks) || body.acks.length > protocol.LIMITS.maxAcksPerRequest) return json({ error: "invalid_request" }, 400);
       const receipts = [], rejected = [];
       for (const ack of body.acks) {
+        server.beforeAck?.(ack);
         const batch = server.batches.get(ack.batchId);
         if (!batch) { rejected.push({ batchId: ack.batchId, error: "batch_unknown" }); continue; }
         if (ack.sha256 !== batch.sha256 || ack.recordCount !== batch.recordCount) { rejected.push({ batchId: ack.batchId, error: "checksum_mismatch" }); continue; }
