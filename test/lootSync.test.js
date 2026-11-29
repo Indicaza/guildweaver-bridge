@@ -388,3 +388,16 @@ test("loot sync stays off for a configuration that does not ask for it", async (
     context.cleanup();
   }
 });
+
+test("the Auction House capture switch is passed on bounded, and anything but a valid on is off", () => {
+  const base = lootSnapshot();
+  const on = normalizeLootSnapshot({ ...base, auctionCapture: { enabled: true, expiresAt: 1791600000, markets: ["game:us:live-realm:alliance", "game:us:live-realm:alliance", "bad key", 7] } });
+  assert.deepEqual(on.auctionCapture, { enabled: true, expiresAt: 1791600000, markets: ["game:us:live-realm:alliance"] });
+  assert.match(lootInboxSource(on), /auctionCapture = \{ enabled = true, expiresAt = 1791600000, markets = \{ "game:us:live-realm:alliance" \} \},/);
+  assert.notEqual(lootContentDigest(on), lootContentDigest(normalizeLootSnapshot(base)), "a switch change rewrites the file");
+  for (const raw of [undefined, null, "yes", { enabled: "true" }, { enabled: true }, { enabled: true, expiresAt: 5, markets: ["x"] }]) {
+    const snapshot = normalizeLootSnapshot({ ...base, auctionCapture: raw });
+    assert.deepEqual(snapshot.auctionCapture, { enabled: false }, JSON.stringify(raw));
+    assert.match(lootInboxSource(snapshot), /auctionCapture = \{ enabled = false \},/);
+  }
+});

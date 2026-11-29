@@ -29,7 +29,9 @@ export const LOOT_LIMITS = Object.freeze({
   note: 140,
   name: 80,
   key: 160,
+  captureMarkets: 16,
 });
+const CAPTURE_MARKET_KEY = /^game:(us|eu|kr|tw):[a-z0-9]+(-[a-z0-9]+)*:(alliance|horde|neutral)$/;
 // An older website has no loot endpoint: ask again this often, not every poll.
 const UNSUPPORTED_RETRY_MS = 30 * 60 * 1000;
 const PRIORITIES = new Set(["high", "normal", "low"]);
@@ -140,6 +142,19 @@ function boeItem(raw, label) {
   };
 }
 
+// The add-on's Auction House capture switch (holdfast docs/AUCTION_HOUSE.md).
+// Anything but a well-formed "on" is off: a bad switch never costs the
+// wishlists, and never turns capture on.
+function auctionCapture(raw) {
+  if (!isObject(raw) || raw.enabled !== true) return { enabled: false };
+  if (!Number.isSafeInteger(raw.expiresAt) || raw.expiresAt < 1) return { enabled: false };
+  let markets;
+  try { markets = list(raw.markets, "auctionCapture.markets"); } catch { return { enabled: false }; }
+  const keys = [...new Set(markets.filter((key) => typeof key === "string" && key.length <= LOOT_LIMITS.key && CAPTURE_MARKET_KEY.test(key)))]
+    .slice(0, LOOT_LIMITS.captureMarkets);
+  return keys.length ? { enabled: true, expiresAt: raw.expiresAt, markets: keys } : { enabled: false };
+}
+
 // The website's answer as the bounded, checked document that is written to
 // disk. Throws on anything the contract does not allow: a malformed part
 // rejects the whole snapshot, because a half-read wishlist is worse than
@@ -161,6 +176,7 @@ export function normalizeLootSnapshot(body) {
     generatedAt: integer(body.generatedAt, "generatedAt", { min: 1 }),
     characters: list(body.characters, "characters").slice(0, LOOT_LIMITS.characters).map((entry, index) => character(entry, `characters[${index}]`, known)),
     boe: { floorCopper: integer(boe.floorCopper, "boe.floorCopper", { min: 1 }), maxAgeSeconds: integer(boe.maxAgeSeconds, "boe.maxAgeSeconds", { min: 60 }), markets },
+    auctionCapture: auctionCapture(body.auctionCapture),
   };
   return { ...snapshot, digest: lootContentDigest(snapshot) };
 }
@@ -173,8 +189,8 @@ function stable(value) {
 
 // A digest of what the add-on will read, without the time it was generated:
 // the same wishlists and values are the same file.
-export function lootContentDigest({ revision, characters, boe }) {
-  return createHash("sha256").update(stable({ revision, characters, boe })).digest("hex").slice(0, 16);
+export function lootContentDigest({ revision, characters, boe, auctionCapture: capture }) {
+  return createHash("sha256").update(stable({ revision, characters, boe, ...(capture ? { auctionCapture: capture } : {}) })).digest("hex").slice(0, 16);
 }
 
 // Lua string: every control character escaped, so website text can only
@@ -222,7 +238,12 @@ export function lootInboxSource(snapshot) {
     }
     lines.push("        } },");
   }
-  lines.push("    } },", "}", "");
+  lines.push("    } },");
+  const capture = snapshot.auctionCapture || { enabled: false };
+  lines.push(capture.enabled
+    ? `    auctionCapture = { enabled = true, expiresAt = ${number(capture.expiresAt)}, markets = { ${capture.markets.map(quote).join(", ")} } },`
+    : "    auctionCapture = { enabled = false },");
+  lines.push("}", "");
   return lines.join("\n");
 }
 
