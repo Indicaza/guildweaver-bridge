@@ -1,4 +1,41 @@
 const SUPPORTED_SAVED_VARIABLES_SCHEMA = 4;
+const IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*/;
+const SINGLE_CHARACTER_ESCAPES = {
+  a: "\x07",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  "\\": "\\",
+  '"': '"',
+  "'": "'",
+};
+
+// A Lua table whose keys are exactly 1..n becomes an array, any other an
+// object. An empty table is an object: Lua does not tell the two apart.
+function tableFromEntries(entries) {
+  if (!entries.length) return {};
+
+  const integerKeys = entries
+    .map(([key]) => key)
+    .filter((key) => Number.isInteger(key) && key >= 1);
+  const isArray =
+    integerKeys.length === entries.length &&
+    new Set(integerKeys).size === entries.length &&
+    Math.max(...integerKeys) === entries.length;
+
+  if (isArray) {
+    const array = new Array(entries.length);
+    for (const [key, value] of entries) array[key - 1] = value;
+    return array;
+  }
+
+  const object = {};
+  for (const [key, value] of entries) object[String(key)] = value;
+  return object;
+}
 
 class LuaReader {
   constructor(source) {
@@ -6,7 +43,7 @@ class LuaReader {
     this.index = 0;
   }
 
-  error(message) {
+  fail(message) {
     const start = Math.max(0, this.index - 30);
     const end = Math.min(this.source.length, this.index + 30);
     const context = this.source.slice(start, end).replace(/\s+/g, " ");
@@ -45,30 +82,30 @@ class LuaReader {
     this.skipIgnored();
 
     if (!this.source.startsWith(value, this.index)) {
-      this.error(`Expected ${value}`);
+      this.fail(`Expected ${value}`);
     }
 
     this.index += value.length;
   }
 
-  identifier() {
+  readIdentifier() {
     this.skipIgnored();
-    const match = this.source.slice(this.index).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    const match = this.source.slice(this.index).match(IDENTIFIER_PATTERN);
 
     if (!match) {
-      this.error("Expected identifier");
+      this.fail("Expected identifier");
     }
 
     this.index += match[0].length;
     return match[0];
   }
 
-  string() {
+  readString() {
     this.skipIgnored();
     const quote = this.source[this.index];
 
     if (quote !== '"' && quote !== "'") {
-      this.error("Expected string");
+      this.fail("Expected string");
     }
 
     this.index += 1;
@@ -87,25 +124,14 @@ class LuaReader {
       }
 
       if (this.index >= this.source.length) {
-        this.error("Unterminated string escape");
+        this.fail("Unterminated string escape");
       }
 
       const escaped = this.source[this.index++];
-      const mapped = {
-        a: "\x07",
-        b: "\b",
-        f: "\f",
-        n: "\n",
-        r: "\r",
-        t: "\t",
-        v: "\v",
-        "\\": "\\",
-        '"': '"',
-        "'": "'",
-      }[escaped];
+      const unescaped = SINGLE_CHARACTER_ESCAPES[escaped];
 
-      if (mapped !== undefined) {
-        output += mapped;
+      if (unescaped !== undefined) {
+        output += unescaped;
         continue;
       }
 
@@ -123,49 +149,49 @@ class LuaReader {
       output += escaped;
     }
 
-    this.error("Unterminated string");
+    this.fail("Unterminated string");
   }
 
-  number() {
+  readNumber() {
     this.skipIgnored();
     const match = this.source
       .slice(this.index)
       .match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
 
     if (!match) {
-      this.error("Expected number");
+      this.fail("Expected number");
     }
 
     this.index += match[0].length;
     return Number(match[0]);
   }
 
-  value() {
+  readValue() {
     this.skipIgnored();
     const character = this.source[this.index];
 
     if (character === "{") {
-      return this.table();
+      return this.readTable();
     }
 
     if (character === '"' || character === "'") {
-      return this.string();
+      return this.readString();
     }
 
     if (/[+\-.\d]/.test(character || "")) {
-      return this.number();
+      return this.readNumber();
     }
 
-    const identifier = this.identifier();
+    const identifier = this.readIdentifier();
 
     if (identifier === "true") return true;
     if (identifier === "false") return false;
     if (identifier === "nil") return null;
 
-    this.error(`Unsupported Lua value ${identifier}`);
+    this.fail(`Unsupported Lua value ${identifier}`);
   }
 
-  table() {
+  readTable() {
     this.consume("{");
     const entries = [];
     let implicitIndex = 1;
@@ -176,30 +202,30 @@ class LuaReader {
 
       if (this.peek("[")) {
         this.consume("[");
-        key = this.value();
+        key = this.readValue();
         this.consume("]");
         this.consume("=");
-        value = this.value();
+        value = this.readValue();
       } else {
-        const checkpoint = this.index;
+        const entryStart = this.index;
         this.skipIgnored();
-        const match = this.source.slice(this.index).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+        const match = this.source.slice(this.index).match(IDENTIFIER_PATTERN);
 
         if (match) {
-          const candidate = this.identifier();
+          const possibleKey = this.readIdentifier();
 
           if (this.peek("=")) {
             this.consume("=");
-            key = candidate;
-            value = this.value();
+            key = possibleKey;
+            value = this.readValue();
           } else {
-            this.index = checkpoint;
+            this.index = entryStart;
           }
         }
 
         if (value === undefined) {
           key = implicitIndex++;
-          value = this.value();
+          value = this.readValue();
         }
       }
 
@@ -207,40 +233,12 @@ class LuaReader {
 
       if (this.peek(",")) this.consume(",");
       else if (this.peek(";")) this.consume(";");
-      else if (!this.peek("}")) this.error("Expected table separator");
+      else if (!this.peek("}")) this.fail("Expected table separator");
     }
 
     this.consume("}");
 
-    if (!entries.length) {
-      return {};
-    }
-
-    const integerKeys = entries
-      .map(([key]) => key)
-      .filter((key) => Number.isInteger(key) && key >= 1);
-    const isArray =
-      integerKeys.length === entries.length &&
-      new Set(integerKeys).size === entries.length &&
-      Math.max(...integerKeys) === entries.length;
-
-    if (isArray) {
-      const output = new Array(entries.length);
-
-      for (const [key, entryValue] of entries) {
-        output[key - 1] = entryValue;
-      }
-
-      return output;
-    }
-
-    const output = {};
-
-    for (const [key, entryValue] of entries) {
-      output[String(key)] = entryValue;
-    }
-
-    return output;
+    return tableFromEntries(entries);
   }
 }
 
@@ -254,7 +252,7 @@ export function parseSavedVariables(source, variableName = "GuildweaverDB") {
   const equalsIndex = source.indexOf("=", assignment.index);
   const reader = new LuaReader(source);
   reader.index = equalsIndex + 1;
-  return reader.value();
+  return reader.readValue();
 }
 
 export function savedVariablesSchemaVersion(database) {

@@ -1,4 +1,4 @@
-const TYPES = {
+const EVENT_TYPES_BY_DOMAIN = {
   character: ["character", "character_snapshot", "stats", "equipment", "talents", "inventory_snapshot", "talent_tree_definition"],
   professions: ["professions", "profession_snapshot", "profession_recipe", "recipe_definition", "profession_recipe_definition"],
   ah: ["auction_scan"],
@@ -8,13 +8,19 @@ const TYPES = {
   quests: ["quest_state"],
   wishlist: [],
 };
-export const SYNC_DOMAINS = ["all", "telemetry", ...Object.keys(TYPES)];
+
+export const SYNC_DOMAINS = ["all", "telemetry", ...Object.keys(EVENT_TYPES_BY_DOMAIN)];
+
+// The requested domains, or null for a full sync.
 export function normalizeDomains(input = []) {
-  if (!Array.isArray(input) || input.some((value) => !SYNC_DOMAINS.includes(value))) throw new Error("Unknown sync domain. Choose " + SYNC_DOMAINS.join(", "));
+  if (!Array.isArray(input) || input.some((domain) => !SYNC_DOMAINS.includes(domain))) {
+    throw new Error(`Unknown sync domain. Choose ${SYNC_DOMAINS.join(", ")}`);
+  }
   if (!input.length || input.includes("all")) return null;
   return new Set(input);
 }
+
 export function includesEvent(domains, eventType) {
   if (!domains || domains.has("telemetry")) return true;
-  return [...domains].some((domain) => TYPES[domain]?.includes(eventType));
+  return [...domains].some((domain) => EVENT_TYPES_BY_DOMAIN[domain]?.includes(eventType));
 }

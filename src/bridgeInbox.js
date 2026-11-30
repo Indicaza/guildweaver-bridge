@@ -58,7 +58,9 @@ function inboxMarker(quests, acknowledgedQuestActions) {
   return `-- Guildweaver Bridge inbox ${revision}:${acknowledgements}`;
 }
 
-function excludeGeneratedInboxFromCheckout(addonPath, generated = GENERATED_INBOX) {
+// When the add-on folder is a git checkout, generated files must not show up
+// as changes in it.
+function excludeGeneratedFileFromCheckout(addonPath, generated) {
   if (!fs.existsSync(addonPath)) return;
 
   const realPath = fs.realpathSync.native(addonPath);
@@ -67,14 +69,14 @@ function excludeGeneratedInboxFromCheckout(addonPath, generated = GENERATED_INBO
 
   const excludePath = path.join(gitDirectory, "info", "exclude");
   fs.mkdirSync(path.dirname(excludePath), { recursive: true });
-  const existing = fs.existsSync(excludePath)
+  const existingExcludes = fs.existsSync(excludePath)
     ? fs.readFileSync(excludePath, "utf8")
     : "";
-  const lines = existing.split(/\r?\n/).map((line) => line.trim());
+  const excludedPaths = existingExcludes.split(/\r?\n/).map((line) => line.trim());
 
-  if (lines.includes(generated)) return;
+  if (excludedPaths.includes(generated)) return;
 
-  const separator = existing && !existing.endsWith("\n") ? "\n" : "";
+  const separator = existingExcludes && !existingExcludes.endsWith("\n") ? "\n" : "";
   fs.appendFileSync(excludePath, `${separator}${generated}\n`, "utf8");
 }
 
@@ -89,16 +91,27 @@ export function bridgeInboxSource({ quests, acknowledgedQuestActions = [] }) {
   return `${marker}\nlocal _, GW = ...\n\nGW.BridgeInbox = ${luaValue(payload)}\n`;
 }
 
-function writeGenerated(inboxPath, source) {
-  const marker = source.split("\n", 1)[0];
-  fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
-  if (fs.existsSync(inboxPath) && fs.readFileSync(inboxPath, "utf8").split("\n", 1)[0] === marker) {
-    return false;
-  }
-  const temporary = `${inboxPath}.tmp`;
-  fs.writeFileSync(temporary, source, "utf8");
-  fs.rmSync(inboxPath, { force: true });
-  fs.renameSync(temporary, inboxPath);
+function generatedFilePath(addonPath, generated) {
+  return path.join(addonPath, ...generated.split("/"));
+}
+
+// A generated file's first line identifies its content.
+function markerOf(source) {
+  return source.split("\n", 1)[0];
+}
+
+function hasSameMarker(filePath, source) {
+  return fs.existsSync(filePath) && markerOf(fs.readFileSync(filePath, "utf8")) === markerOf(source);
+}
+
+// Returns whether the file changed.
+function writeGenerated(filePath, source) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  if (hasSameMarker(filePath, source)) return false;
+  const temporaryPath = `${filePath}.tmp`;
+  fs.writeFileSync(temporaryPath, source, "utf8");
+  fs.rmSync(filePath, { force: true });
+  fs.renameSync(temporaryPath, filePath);
   return true;
 }
 
@@ -116,17 +129,17 @@ export function telemetryAcksSource(acknowledged, digest) {
 
 export function writeTelemetryAcks(config, acknowledged, digest) {
   const addonPath = findAddonPath(config);
-  excludeGeneratedInboxFromCheckout(addonPath, GENERATED_ACKS);
-  const acksPath = path.join(addonPath, ...GENERATED_ACKS.split("/"));
+  excludeGeneratedFileFromCheckout(addonPath, GENERATED_ACKS);
+  const acksPath = generatedFilePath(addonPath, GENERATED_ACKS);
   return { path: acksPath, changed: writeGenerated(acksPath, telemetryAcksSource(acknowledged, digest)) };
 }
 
 // The first line of the loot inbox in the add-on folder (its change
 // marker), or null when there is no file.
 export function readGeneratedMarker(config, generated = GENERATED_LOOT) {
-  const filePath = path.join(findAddonPath(config), ...generated.split("/"));
+  const filePath = generatedFilePath(findAddonPath(config), generated);
   if (!fs.existsSync(filePath)) return null;
-  return fs.readFileSync(filePath, "utf8").split("\n", 1)[0].replace(/\r$/, "");
+  return markerOf(fs.readFileSync(filePath, "utf8")).replace(/\r$/, "");
 }
 
 // Character wishlists and the valuable-BoE watchlist (lootSync.js). The
@@ -135,52 +148,34 @@ export function readGeneratedMarker(config, generated = GENERATED_LOOT) {
 // crash or a full disk leaves the last valid one in place.
 export function writeLootInbox(config, source) {
   const addonPath = findAddonPath(config);
-  excludeGeneratedInboxFromCheckout(addonPath, GENERATED_LOOT);
-  const lootPath = path.join(addonPath, ...GENERATED_LOOT.split("/"));
-  const marker = source.split("\n", 1)[0];
+  excludeGeneratedFileFromCheckout(addonPath, GENERATED_LOOT);
+  const lootPath = generatedFilePath(addonPath, GENERATED_LOOT);
   fs.mkdirSync(path.dirname(lootPath), { recursive: true });
-  if (fs.existsSync(lootPath) && fs.readFileSync(lootPath, "utf8").split("\n", 1)[0] === marker) {
+  if (hasSameMarker(lootPath, source)) {
     return { path: lootPath, changed: false };
   }
-  const temporary = `${lootPath}.tmp`;
+  const temporaryPath = `${lootPath}.tmp`;
   try {
-    fs.writeFileSync(temporary, source, "utf8");
-    if (fs.readFileSync(temporary, "utf8") !== source) throw new Error("the loot inbox did not read back as written");
+    fs.writeFileSync(temporaryPath, source, "utf8");
+    if (fs.readFileSync(temporaryPath, "utf8") !== source) throw new Error("the loot inbox did not read back as written");
     try {
-      fs.renameSync(temporary, lootPath);
+      fs.renameSync(temporaryPath, lootPath);
     } catch (error) {
       // Some Windows setups refuse to rename over an existing file.
       if (!["EPERM", "EEXIST", "EACCES"].includes(error?.code)) throw error;
       fs.rmSync(lootPath, { force: true });
-      fs.renameSync(temporary, lootPath);
+      fs.renameSync(temporaryPath, lootPath);
     }
   } finally {
-    fs.rmSync(temporary, { force: true });
+    fs.rmSync(temporaryPath, { force: true });
   }
   return { path: lootPath, changed: true };
 }
 
 export function writeBridgeInbox(config, payload) {
   const addonPath = findAddonPath(config);
-  excludeGeneratedInboxFromCheckout(addonPath);
+  excludeGeneratedFileFromCheckout(addonPath, GENERATED_INBOX);
 
-  const inboxPath = path.join(addonPath, ...GENERATED_INBOX.split("/"));
-  const source = bridgeInboxSource(payload);
-  const marker = source.split("\n", 1)[0];
-
-  fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
-
-  if (fs.existsSync(inboxPath)) {
-    const existing = fs.readFileSync(inboxPath, "utf8");
-    if (existing.split("\n", 1)[0] === marker) {
-      return { path: inboxPath, changed: false };
-    }
-  }
-
-  const temporary = `${inboxPath}.tmp`;
-  fs.writeFileSync(temporary, source, "utf8");
-  fs.rmSync(inboxPath, { force: true });
-  fs.renameSync(temporary, inboxPath);
-
-  return { path: inboxPath, changed: true };
+  const inboxPath = generatedFilePath(addonPath, GENERATED_INBOX);
+  return { path: inboxPath, changed: writeGenerated(inboxPath, bridgeInboxSource(payload)) };
 }
