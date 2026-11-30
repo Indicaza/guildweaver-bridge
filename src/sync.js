@@ -103,9 +103,9 @@ function shouldReplayOnReconcile(record) {
 
 // A revision at or below the last one sent normally means "already sent".
 // When its content differs from what was sent, the addon's counter was reset
-// (SavedVariables wiped, or a pruned stream recreated at revision 1), and
-// skipping it would freeze that stream on the website until the counter
-// caught up again.
+// (SavedVariables wiped, or a pruned stream recreated at revision 1). Skipping
+// it would freeze a state stream on the website until the counter caught up
+// again, and would lose an event.
 function hasRevisionReset(fingerprint, sentFingerprint) {
   return Boolean(fingerprint && sentFingerprint && fingerprint !== sentFingerprint);
 }
@@ -439,13 +439,15 @@ export async function syncOnce(
         const sentFingerprint = state.sentTelemetryFingerprints[key];
         const wasAlreadySent =
           previousRevision >= record.revision &&
-          !(record.kind === "state" && hasRevisionReset(record.fingerprint, sentFingerprint));
+          !hasRevisionReset(record.fingerprint, sentFingerprint);
         const isUnchangedState =
           record.kind === "state" && record.fingerprint && sentFingerprint === record.fingerprint;
 
         if (!forceStateReplay && wasAlreadySent) {
           telemetrySkipped += 1;
-          markDelivered(streamKey, rawRecord);
+          // The addon deletes what is acknowledged. Bridge state from before
+          // fingerprints were kept cannot say this content was the one sent.
+          if (sentFingerprint === record.fingerprint) markDelivered(streamKey, rawRecord);
           continue;
         }
 
