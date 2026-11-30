@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 
 import { readGeneratedMarker, writeLootInbox } from "./bridgeInbox.js";
 
-export const LOOT_SCHEMA_VERSION = 1;
+const LOOT_SCHEMA_VERSION = 1;
 // Bounds on what is written into the game folder, whatever the server sends.
 export const LOOT_LIMITS = Object.freeze({
   responseBytes: 2 * 1024 * 1024,
@@ -31,12 +31,14 @@ export const LOOT_LIMITS = Object.freeze({
   key: 160,
   captureMarkets: 16,
 });
-const CAPTURE_MARKET_KEY = /^game:(us|eu|kr|tw):[a-z0-9]+(-[a-z0-9]+)*:(alliance|horde|neutral)$/;
+const CAPTURE_MARKET_KEY_PATTERN = /^game:(us|eu|kr|tw):[a-z0-9]+(-[a-z0-9]+)*:(alliance|horde|neutral)$/;
 // An older website has no loot endpoint: ask again this often, not every poll.
 const UNSUPPORTED_RETRY_MS = 30 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_ITEM_ID = 2_147_483_647;
 const PRIORITIES = new Set(["high", "normal", "low"]);
 const CONFIDENCES = new Set(["high", "medium"]);
-const ITEM_KEY = /^i:(\d+)(:s-?\d+)?(:b\d+(\.\d+)*)?$/;
+const ITEM_KEY_PATTERN = /^i:(\d+)(:s-?\d+)?(:b\d+(\.\d+)*)?$/;
 
 export function emptyLootState() {
   return { etag: "", digest: "", revision: 0, generatedAt: 0, lastSyncAt: 0, unsupportedUntil: 0 };
@@ -52,92 +54,92 @@ export function readLootState(value) {
   return state;
 }
 
-class InvalidSnapshot extends Error {}
+class InvalidSnapshotError extends Error {}
 
-function fail(message) {
-  throw new InvalidSnapshot(message);
+function rejectSnapshot(message) {
+  throw new InvalidSnapshotError(message);
 }
 
 function isObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function integer(value, label, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) fail(`${label} must be a whole number`);
+function requireInteger(value, label, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) rejectSnapshot(`${label} must be a whole number`);
   return value;
 }
 
-function text(value, label, max, { optional = false } = {}) {
+function requireText(value, label, max, { optional = false } = {}) {
   if (value === undefined || value === null) {
     if (optional) return "";
-    fail(`${label} is missing`);
+    rejectSnapshot(`${label} is missing`);
   }
-  if (typeof value !== "string") fail(`${label} must be text`);
+  if (typeof value !== "string") rejectSnapshot(`${label} must be text`);
   return value.slice(0, max);
 }
 
-function list(value, label) {
+function requireList(value, label) {
   // An empty Lua-style table ({}) is an empty list.
   if (isObject(value) && Object.keys(value).length === 0) return [];
-  if (!Array.isArray(value)) fail(`${label} must be a list`);
+  if (!Array.isArray(value)) rejectSnapshot(`${label} must be a list`);
   return value;
 }
 
-function itemKey(value, itemId, label) {
-  const match = typeof value === "string" ? ITEM_KEY.exec(value) : null;
-  if (!match || Number(match[1]) !== itemId) fail(`${label} is not a key of item ${itemId}`);
+function requireItemKey(value, itemId, label) {
+  const match = typeof value === "string" ? ITEM_KEY_PATTERN.exec(value) : null;
+  if (!match || Number(match[1]) !== itemId) rejectSnapshot(`${label} is not a key of item ${itemId}`);
   return value;
 }
 
-function wishlistItem(raw, label) {
-  if (!isObject(raw)) fail(`${label} must be an object`);
-  const itemId = integer(raw.itemId, `${label}.itemId`, { min: 1, max: 2147483647 });
-  if (!PRIORITIES.has(raw.priority)) fail(`${label}.priority is not high, normal or low`);
+function normalizeWishlistItem(raw, label) {
+  if (!isObject(raw)) rejectSnapshot(`${label} must be an object`);
+  const itemId = requireInteger(raw.itemId, `${label}.itemId`, { min: 1, max: MAX_ITEM_ID });
+  if (!PRIORITIES.has(raw.priority)) rejectSnapshot(`${label}.priority is not high, normal or low`);
   return {
     itemId,
-    itemKey: itemKey(raw.itemKey, itemId, `${label}.itemKey`),
+    itemKey: requireItemKey(raw.itemKey, itemId, `${label}.itemKey`),
     priority: raw.priority,
-    note: text(raw.note, `${label}.note`, LOOT_LIMITS.note, { optional: true }),
-    name: text(raw.name, `${label}.name`, LOOT_LIMITS.name, { optional: true }),
-    qualityId: raw.qualityId === undefined || raw.qualityId === null ? null : integer(raw.qualityId, `${label}.qualityId`, { max: 20 }),
-    source: text(raw.source, `${label}.source`, LOOT_LIMITS.name, { optional: true }),
+    note: requireText(raw.note, `${label}.note`, LOOT_LIMITS.note, { optional: true }),
+    name: requireText(raw.name, `${label}.name`, LOOT_LIMITS.name, { optional: true }),
+    qualityId: raw.qualityId === undefined || raw.qualityId === null ? null : requireInteger(raw.qualityId, `${label}.qualityId`, { max: 20 }),
+    source: requireText(raw.source, `${label}.source`, LOOT_LIMITS.name, { optional: true }),
   };
 }
 
-function character(raw, label, markets) {
-  if (!isObject(raw)) fail(`${label} must be an object`);
-  if (!isObject(raw.wishlist)) fail(`${label}.wishlist is missing`);
-  const marketKey = raw.marketKey === undefined || raw.marketKey === null ? null : text(raw.marketKey, `${label}.marketKey`, LOOT_LIMITS.key);
-  const seen = new Set();
+function normalizeCharacter(raw, label, knownMarketKeys) {
+  if (!isObject(raw)) rejectSnapshot(`${label} must be an object`);
+  if (!isObject(raw.wishlist)) rejectSnapshot(`${label}.wishlist is missing`);
+  const marketKey = raw.marketKey === undefined || raw.marketKey === null ? null : requireText(raw.marketKey, `${label}.marketKey`, LOOT_LIMITS.key);
+  const seenItemKeys = new Set();
   const items = [];
-  for (const [index, entry] of list(raw.wishlist.items, `${label}.wishlist.items`).entries()) {
-    const item = wishlistItem(entry, `${label}.wishlist.items[${index}]`);
+  for (const [index, entry] of requireList(raw.wishlist.items, `${label}.wishlist.items`).entries()) {
+    const item = normalizeWishlistItem(entry, `${label}.wishlist.items[${index}]`);
     // The same identity twice would alert twice: the first one stands.
-    if (seen.has(item.itemKey)) continue;
-    seen.add(item.itemKey);
+    if (seenItemKeys.has(item.itemKey)) continue;
+    seenItemKeys.add(item.itemKey);
     if (items.length < LOOT_LIMITS.wishlistItems) items.push(item);
   }
   return {
-    id: text(raw.id, `${label}.id`, 400),
-    name: text(raw.name, `${label}.name`, LOOT_LIMITS.name),
-    realm: text(raw.realm, `${label}.realm`, 120, { optional: true }),
-    region: text(raw.region, `${label}.region`, 32, { optional: true }),
-    aliases: list(raw.aliases ?? [], `${label}.aliases`).slice(0, LOOT_LIMITS.aliases).map((alias, index) => text(alias, `${label}.aliases[${index}]`, 400)),
+    id: requireText(raw.id, `${label}.id`, 400),
+    name: requireText(raw.name, `${label}.name`, LOOT_LIMITS.name),
+    realm: requireText(raw.realm, `${label}.realm`, 120, { optional: true }),
+    region: requireText(raw.region, `${label}.region`, 32, { optional: true }),
+    aliases: requireList(raw.aliases ?? [], `${label}.aliases`).slice(0, LOOT_LIMITS.aliases).map((alias, index) => requireText(alias, `${label}.aliases[${index}]`, 400)),
     // A market the snapshot does not carry cannot value anything.
-    marketKey: marketKey && markets.has(marketKey) ? marketKey : null,
-    wishlist: { revision: integer(raw.wishlist.revision ?? 0, `${label}.wishlist.revision`), updatedAt: integer(raw.wishlist.updatedAt ?? 0, `${label}.wishlist.updatedAt`), items },
+    marketKey: marketKey && knownMarketKeys.has(marketKey) ? marketKey : null,
+    wishlist: { revision: requireInteger(raw.wishlist.revision ?? 0, `${label}.wishlist.revision`), updatedAt: requireInteger(raw.wishlist.updatedAt ?? 0, `${label}.wishlist.updatedAt`), items },
   };
 }
 
-function boeItem(raw, label) {
-  if (!isObject(raw)) fail(`${label} must be an object`);
-  const itemId = integer(raw.itemId, `${label}.itemId`, { min: 1, max: 2147483647 });
-  if (!CONFIDENCES.has(raw.confidence)) fail(`${label}.confidence is not high or medium`);
+function normalizeBoeItem(raw, label) {
+  if (!isObject(raw)) rejectSnapshot(`${label} must be an object`);
+  const itemId = requireInteger(raw.itemId, `${label}.itemId`, { min: 1, max: MAX_ITEM_ID });
+  if (!CONFIDENCES.has(raw.confidence)) rejectSnapshot(`${label}.confidence is not high or medium`);
   return {
-    itemKey: itemKey(raw.itemKey, itemId, `${label}.itemKey`),
+    itemKey: requireItemKey(raw.itemKey, itemId, `${label}.itemKey`),
     itemId,
-    value: integer(raw.value, `${label}.value`, { min: 1, max: 1e12 }),
-    observedAt: integer(raw.observedAt, `${label}.observedAt`, { min: 1 }),
+    value: requireInteger(raw.value, `${label}.value`, { min: 1, max: 1e12 }),
+    observedAt: requireInteger(raw.observedAt, `${label}.observedAt`, { min: 1 }),
     confidence: raw.confidence,
   };
 }
@@ -145,14 +147,20 @@ function boeItem(raw, label) {
 // The add-on's Auction House capture switch (holdfast docs/AUCTION_HOUSE.md).
 // Anything but a well-formed "on" is off: a bad switch never costs the
 // wishlists, and never turns capture on.
-function auctionCapture(raw) {
+function normalizeAuctionCapture(raw) {
   if (!isObject(raw) || raw.enabled !== true) return { enabled: false };
   if (!Number.isSafeInteger(raw.expiresAt) || raw.expiresAt < 1) return { enabled: false };
-  let markets;
-  try { markets = list(raw.markets, "auctionCapture.markets"); } catch { return { enabled: false }; }
-  const keys = [...new Set(markets.filter((key) => typeof key === "string" && key.length <= LOOT_LIMITS.key && CAPTURE_MARKET_KEY.test(key)))]
+  let marketKeys;
+  try {
+    marketKeys = requireList(raw.markets, "auctionCapture.markets");
+  } catch {
+    return { enabled: false };
+  }
+  const validMarketKeys = [...new Set(marketKeys.filter((key) => typeof key === "string" && key.length <= LOOT_LIMITS.key && CAPTURE_MARKET_KEY_PATTERN.test(key)))]
     .slice(0, LOOT_LIMITS.captureMarkets);
-  return keys.length ? { enabled: true, expiresAt: raw.expiresAt, markets: keys } : { enabled: false };
+  return validMarketKeys.length
+    ? { enabled: true, expiresAt: raw.expiresAt, markets: validMarketKeys }
+    : { enabled: false };
 }
 
 // The website's answer as the bounded, checked document that is written to
@@ -160,54 +168,58 @@ function auctionCapture(raw) {
 // rejects the whole snapshot, because a half-read wishlist is worse than
 // yesterday's. Lists longer than the bounds are cut, not refused.
 export function normalizeLootSnapshot(body) {
-  if (!isObject(body)) fail("the snapshot must be an object");
-  if (body.schemaVersion !== LOOT_SCHEMA_VERSION) fail(`unsupported loot snapshot schema ${JSON.stringify(body.schemaVersion)}`);
-  const boe = isObject(body.boe) ? body.boe : fail("boe is missing");
+  if (!isObject(body)) rejectSnapshot("the snapshot must be an object");
+  if (body.schemaVersion !== LOOT_SCHEMA_VERSION) rejectSnapshot(`unsupported loot snapshot schema ${JSON.stringify(body.schemaVersion)}`);
+  const boe = isObject(body.boe) ? body.boe : rejectSnapshot("boe is missing");
   const markets = {};
   for (const [key, market] of Object.entries(isObject(boe.markets) ? boe.markets : {}).slice(0, LOOT_LIMITS.markets)) {
-    if (!isObject(market)) fail(`boe.markets[${key}] must be an object`);
-    const items = list(market.items, `boe.markets[${key}].items`).slice(0, LOOT_LIMITS.boeItems).map((entry, index) => boeItem(entry, `boe.markets[${key}].items[${index}]`));
-    markets[text(key, "boe market key", LOOT_LIMITS.key)] = { name: text(market.name, `boe.markets[${key}].name`, LOOT_LIMITS.name, { optional: true }), items };
+    if (!isObject(market)) rejectSnapshot(`boe.markets[${key}] must be an object`);
+    const items = requireList(market.items, `boe.markets[${key}].items`).slice(0, LOOT_LIMITS.boeItems).map((entry, index) => normalizeBoeItem(entry, `boe.markets[${key}].items[${index}]`));
+    markets[requireText(key, "boe market key", LOOT_LIMITS.key)] = { name: requireText(market.name, `boe.markets[${key}].name`, LOOT_LIMITS.name, { optional: true }), items };
   }
-  const known = new Set(Object.keys(markets));
+  const knownMarketKeys = new Set(Object.keys(markets));
   const snapshot = {
     schemaVersion: LOOT_SCHEMA_VERSION,
-    revision: integer(body.revision, "revision"),
-    generatedAt: integer(body.generatedAt, "generatedAt", { min: 1 }),
-    characters: list(body.characters, "characters").slice(0, LOOT_LIMITS.characters).map((entry, index) => character(entry, `characters[${index}]`, known)),
-    boe: { floorCopper: integer(boe.floorCopper, "boe.floorCopper", { min: 1 }), maxAgeSeconds: integer(boe.maxAgeSeconds, "boe.maxAgeSeconds", { min: 60 }), markets },
-    auctionCapture: auctionCapture(body.auctionCapture),
+    revision: requireInteger(body.revision, "revision"),
+    generatedAt: requireInteger(body.generatedAt, "generatedAt", { min: 1 }),
+    characters: requireList(body.characters, "characters").slice(0, LOOT_LIMITS.characters).map((entry, index) => normalizeCharacter(entry, `characters[${index}]`, knownMarketKeys)),
+    boe: { floorCopper: requireInteger(boe.floorCopper, "boe.floorCopper", { min: 1 }), maxAgeSeconds: requireInteger(boe.maxAgeSeconds, "boe.maxAgeSeconds", { min: 60 }), markets },
+    auctionCapture: normalizeAuctionCapture(body.auctionCapture),
   };
   return { ...snapshot, digest: lootContentDigest(snapshot) };
 }
 
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+function stringifyWithSortedKeys(value) {
+  if (Array.isArray(value)) return `[${value.map(stringifyWithSortedKeys).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stringifyWithSortedKeys(value[key])}`).join(",")}}`;
   return JSON.stringify(value ?? null);
 }
 
 // A digest of what the add-on will read, without the time it was generated:
 // the same wishlists and values are the same file.
 export function lootContentDigest({ revision, characters, boe, auctionCapture: capture }) {
-  return createHash("sha256").update(stable({ revision, characters, boe, ...(capture ? { auctionCapture: capture } : {}) })).digest("hex").slice(0, 16);
+  return createHash("sha256").update(stringifyWithSortedKeys({ revision, characters, boe, ...(capture ? { auctionCapture: capture } : {}) })).digest("hex").slice(0, 16);
+}
+
+function lootInboxMarker(digest) {
+  return `-- Guildweaver Bridge loot ${digest}`;
 }
 
 // Lua string: every control character escaped, so website text can only
 // ever be data.
-function quote(value) {
-  let out = '"';
+function quoteLuaString(value) {
+  let quoted = '"';
   for (const character of String(value)) {
     const code = character.codePointAt(0);
-    if (character === "\\") out += "\\\\";
-    else if (character === '"') out += '\\"';
-    else if (code < 32 || code === 127) out += `\\${String(code).padStart(3, "0")}`;
-    else out += character;
+    if (character === "\\") quoted += "\\\\";
+    else if (character === '"') quoted += '\\"';
+    else if (code < 32 || code === 127) quoted += `\\${String(code).padStart(3, "0")}`;
+    else quoted += character;
   }
-  return `${out}"`;
+  return `${quoted}"`;
 }
 
-function number(value) {
+function formatLuaNumber(value) {
   if (!Number.isFinite(value)) throw new Error("Cannot serialize a non-finite Lua number");
   return String(value);
 }
@@ -215,42 +227,42 @@ function number(value) {
 // One item per line and short keys for the watchlist, so the file stays
 // small: a few hundred bytes per wishlist item, about fifty per BoE item.
 export function lootInboxSource(snapshot) {
-  const lines = [`-- Guildweaver Bridge loot ${snapshot.digest}`, "local _, GW = ...", "", "GW.BridgeLoot = {",
-    `    schemaVersion = ${LOOT_SCHEMA_VERSION}, digest = ${quote(snapshot.digest)}, revision = ${number(snapshot.revision)}, generatedAt = ${number(snapshot.generatedAt)},`,
+  const lines = [lootInboxMarker(snapshot.digest), "local _, GW = ...", "", "GW.BridgeLoot = {",
+    `    schemaVersion = ${LOOT_SCHEMA_VERSION}, digest = ${quoteLuaString(snapshot.digest)}, revision = ${formatLuaNumber(snapshot.revision)}, generatedAt = ${formatLuaNumber(snapshot.generatedAt)},`,
     "    characters = {"];
   for (const entry of snapshot.characters) {
-    lines.push(`        { id = ${quote(entry.id)}, name = ${quote(entry.name)}, realm = ${quote(entry.realm)}, region = ${quote(entry.region)},`
-      + `${entry.marketKey ? ` marketKey = ${quote(entry.marketKey)},` : ""} aliases = { ${entry.aliases.map(quote).join(", ")} },`);
-    lines.push(`          wishlist = { revision = ${number(entry.wishlist.revision)}, updatedAt = ${number(entry.wishlist.updatedAt)}, items = {`);
+    lines.push(`        { id = ${quoteLuaString(entry.id)}, name = ${quoteLuaString(entry.name)}, realm = ${quoteLuaString(entry.realm)}, region = ${quoteLuaString(entry.region)},`
+      + `${entry.marketKey ? ` marketKey = ${quoteLuaString(entry.marketKey)},` : ""} aliases = { ${entry.aliases.map(quoteLuaString).join(", ")} },`);
+    lines.push(`          wishlist = { revision = ${formatLuaNumber(entry.wishlist.revision)}, updatedAt = ${formatLuaNumber(entry.wishlist.updatedAt)}, items = {`);
     for (const item of entry.wishlist.items) {
-      lines.push(`            { itemId = ${number(item.itemId)}, itemKey = ${quote(item.itemKey)}, priority = ${quote(item.priority)}`
-        + `${item.note ? `, note = ${quote(item.note)}` : ""}${item.name ? `, name = ${quote(item.name)}` : ""}`
-        + `${item.qualityId === null ? "" : `, qualityId = ${number(item.qualityId)}`}${item.source ? `, source = ${quote(item.source)}` : ""} },`);
+      lines.push(`            { itemId = ${formatLuaNumber(item.itemId)}, itemKey = ${quoteLuaString(item.itemKey)}, priority = ${quoteLuaString(item.priority)}`
+        + `${item.note ? `, note = ${quoteLuaString(item.note)}` : ""}${item.name ? `, name = ${quoteLuaString(item.name)}` : ""}`
+        + `${item.qualityId === null ? "" : `, qualityId = ${formatLuaNumber(item.qualityId)}`}${item.source ? `, source = ${quoteLuaString(item.source)}` : ""} },`);
     }
     lines.push("          } } },");
   }
-  lines.push("    },", `    boe = { floorCopper = ${number(snapshot.boe.floorCopper)}, maxAgeSeconds = ${number(snapshot.boe.maxAgeSeconds)}, markets = {`);
+  lines.push("    },", `    boe = { floorCopper = ${formatLuaNumber(snapshot.boe.floorCopper)}, maxAgeSeconds = ${formatLuaNumber(snapshot.boe.maxAgeSeconds)}, markets = {`);
   for (const [key, market] of Object.entries(snapshot.boe.markets).sort(([left], [right]) => (left < right ? -1 : 1))) {
-    lines.push(`        [${quote(key)}] = { name = ${quote(market.name)}, items = {`);
+    lines.push(`        [${quoteLuaString(key)}] = { name = ${quoteLuaString(market.name)}, items = {`);
     // k: item key, id: item id, v: copper, t: observed at, c: confidence.
     for (const item of market.items) {
-      lines.push(`            { k = ${quote(item.itemKey)}, id = ${number(item.itemId)}, v = ${number(item.value)}, t = ${number(item.observedAt)}, c = ${quote(item.confidence)} },`);
+      lines.push(`            { k = ${quoteLuaString(item.itemKey)}, id = ${formatLuaNumber(item.itemId)}, v = ${formatLuaNumber(item.value)}, t = ${formatLuaNumber(item.observedAt)}, c = ${quoteLuaString(item.confidence)} },`);
     }
     lines.push("        } },");
   }
   lines.push("    } },");
   const capture = snapshot.auctionCapture || { enabled: false };
   lines.push(capture.enabled
-    ? `    auctionCapture = { enabled = true, expiresAt = ${number(capture.expiresAt)}, markets = { ${capture.markets.map(quote).join(", ")} } },`
+    ? `    auctionCapture = { enabled = true, expiresAt = ${formatLuaNumber(capture.expiresAt)}, markets = { ${capture.markets.map(quoteLuaString).join(", ")} } },`
     : "    auctionCapture = { enabled = false },");
   lines.push("}", "");
   return lines.join("\n");
 }
 
-async function fetchSnapshot(config, etag, fetchImpl) {
+async function fetchLootSnapshot(config, etag, fetchImpl) {
   const response = await fetchImpl(`${config.holdfastUrl}/api/bridge/loot/snapshot`, {
     headers: { Authorization: `Bearer ${config.deviceToken}`, ...(etag ? { "If-None-Match": `"${etag}"` } : {}) },
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 304) return { status: 304 };
   const raw = await response.text();
@@ -281,11 +293,11 @@ export async function syncLoot(config, state, { fetchImpl = fetch, log = console
   } catch {
     marker = null;
   }
-  const fileCurrent = Boolean(state.digest) && marker === `-- Guildweaver Bridge loot ${state.digest}`;
+  const isFileCurrent = Boolean(state.digest) && marker === lootInboxMarker(state.digest);
 
   let answer;
   try {
-    answer = await fetchSnapshot(config, fileCurrent ? state.etag : "", fetchImpl);
+    answer = await fetchLootSnapshot(config, isFileCurrent ? state.etag : "", fetchImpl);
   } catch (error) {
     state.lastSyncAt = timestamp;
     log(`Loot sync will retry: ${error.message}`);
@@ -306,16 +318,16 @@ export async function syncLoot(config, state, { fetchImpl = fetch, log = console
 
   let snapshot;
   try {
-    if (Buffer.byteLength(answer.raw, "utf8") > LOOT_LIMITS.responseBytes) fail("the snapshot is too large");
+    if (Buffer.byteLength(answer.raw, "utf8") > LOOT_LIMITS.responseBytes) rejectSnapshot("the snapshot is too large");
     let body;
     try {
       body = JSON.parse(answer.raw);
     } catch {
-      fail("the snapshot is not JSON");
+      rejectSnapshot("the snapshot is not JSON");
     }
     snapshot = normalizeLootSnapshot(body);
   } catch (error) {
-    if (!(error instanceof InvalidSnapshot)) throw error;
+    if (!(error instanceof InvalidSnapshotError)) throw error;
     log(`Ignored an invalid loot snapshot (${error.message}); the wishlist already in the add-on is kept.`);
     return { status: "invalid", error: error.message };
   }
@@ -323,7 +335,10 @@ export async function syncLoot(config, state, { fetchImpl = fetch, log = console
   // Older than what is on disk (a delayed answer, a lagging replica): the
   // newer file stays. A lower revision generated later is the website
   // itself having been restored, and is accepted.
-  if (fileCurrent && (snapshot.generatedAt < state.generatedAt || (snapshot.generatedAt === state.generatedAt && snapshot.revision < state.revision))) {
+  const isOlderThanFile =
+    snapshot.generatedAt < state.generatedAt ||
+    (snapshot.generatedAt === state.generatedAt && snapshot.revision < state.revision);
+  if (isFileCurrent && isOlderThanFile) {
     log(`Ignored a stale loot snapshot (revision ${snapshot.revision}, older than the one in the add-on).`);
     return { status: "stale" };
   }
@@ -337,7 +352,7 @@ export async function syncLoot(config, state, { fetchImpl = fetch, log = console
   }
   Object.assign(state, { etag: answer.etag, digest: snapshot.digest, revision: snapshot.revision, generatedAt: snapshot.generatedAt });
   if (!written.changed) return { status: "unchanged" };
-  const wanted = snapshot.characters.reduce((sum, entry) => sum + entry.wishlist.items.length, 0);
-  log(`Loot inbox updated (wishlist revision ${snapshot.revision}, ${wanted} wanted item${wanted === 1 ? "" : "s"} on ${snapshot.characters.length} character${snapshot.characters.length === 1 ? "" : "s"}); /reload to apply in WoW.`);
-  return { status: "updated", revision: snapshot.revision, characters: snapshot.characters.length, wanted };
+  const wishlistItemCount = snapshot.characters.reduce((sum, entry) => sum + entry.wishlist.items.length, 0);
+  log(`Loot inbox updated (wishlist revision ${snapshot.revision}, ${wishlistItemCount} wanted item${wishlistItemCount === 1 ? "" : "s"} on ${snapshot.characters.length} character${snapshot.characters.length === 1 ? "" : "s"}); /reload to apply in WoW.`);
+  return { status: "updated", revision: snapshot.revision, characters: snapshot.characters.length, wanted: wishlistItemCount };
 }

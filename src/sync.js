@@ -19,9 +19,11 @@ import {
   telemetryTransportBody,
 } from "./telemetry.js";
 
+const GAME_RELEASE = "forever-live";
+
 function emptyState() {
   return {
-    gameRelease: "forever-live",
+    gameRelease: GAME_RELEASE,
     sentTelemetryRevisions: {},
     sentTelemetryFingerprints: {},
     rejectedTelemetry: {},
@@ -42,16 +44,25 @@ const settledFiles = new Map();
 const fileWarnings = new Map();
 const FILE_WARNING_INTERVAL_MS = 60_000;
 const MAX_FILE_WARNINGS = 128;
+const MAX_PAUSED_ENDPOINTS = 128;
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_UPLOAD_ATTEMPTS = 32;
 const UPLOAD_BUDGET_MS = 10_000;
+const MAX_CONSECUTIVE_UPLOAD_FAILURES = 3;
+const UPLOAD_STOPPING_ERRORS = new Set(["TimeoutError", "AbortError", "BridgeBackpressureError"]);
+const MAX_REJECTION_DETAIL_LENGTH = 500;
+const QUEST_ACTION_BATCH_SIZE = 100;
 const AUCTION_PAUSE_MS = 300_000;
 const auctionPausedUntil = new Map();
 
 function logFileWarning(key, message, timestamp, log) {
-  const previous = fileWarnings.get(key);
-  if (previous?.message === message && timestamp >= previous.timestamp
-      && timestamp - previous.timestamp < FILE_WARNING_INTERVAL_MS) return;
+  const previousWarning = fileWarnings.get(key);
+  const wasJustLogged =
+    previousWarning?.message === message &&
+    timestamp >= previousWarning.timestamp &&
+    timestamp - previousWarning.timestamp < FILE_WARNING_INTERVAL_MS;
+  if (wasJustLogged) return;
+
   if (!fileWarnings.has(key) && fileWarnings.size >= MAX_FILE_WARNINGS) {
     fileWarnings.delete(fileWarnings.keys().next().value);
   }
@@ -66,7 +77,7 @@ function fileSignature(stat) {
 // 4xx means the server will refuse this exact content again. 401 is a device
 // credential problem, 408 and 429 are retry-later signals; everything else
 // waits for the addon to produce different content.
-function permanentRejection(status) {
+function isPermanentRejection(status) {
   return status >= 400 && status < 500 && ![401, 408, 429].includes(status);
 }
 
@@ -82,7 +93,7 @@ class TelemetryRejectedError extends Error {
 // streams (item, game item and talent tree definitions) and streams without a
 // character are resent whenever their fingerprint changes anyway, so
 // replaying hundreds of them every interval only adds load.
-function replayOnReconcile(record) {
+function shouldReplayOnReconcile(record) {
   return (
     record.kind === "state" &&
     Boolean(record.envelope.characterId) &&
@@ -95,8 +106,16 @@ function replayOnReconcile(record) {
 // (SavedVariables wiped, or a pruned stream recreated at revision 1), and
 // skipping it would freeze that stream on the website until the counter
 // caught up again.
-function revisionReset(fingerprint, sentFingerprint) {
+function hasRevisionReset(fingerprint, sentFingerprint) {
   return Boolean(fingerprint && sentFingerprint && fingerprint !== sentFingerprint);
+}
+
+function isAuctionScan(record) {
+  return record.envelope.eventType === "auction_scan";
+}
+
+function objectOrEmpty(value) {
+  return value && typeof value === "object" ? value : {};
 }
 
 function readState(statePath) {
@@ -106,31 +125,17 @@ function readState(statePath) {
 
   try {
     const parsed = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    if (parsed?.gameRelease !== "forever-live") return emptyState();
+    if (parsed?.gameRelease !== GAME_RELEASE) return emptyState();
     return {
-      gameRelease: "forever-live",
-      sentTelemetryRevisions:
-        parsed?.sentTelemetryRevisions &&
-        typeof parsed.sentTelemetryRevisions === "object"
-          ? parsed.sentTelemetryRevisions
-          : {},
-      sentTelemetryFingerprints:
-        parsed?.sentTelemetryFingerprints &&
-        typeof parsed.sentTelemetryFingerprints === "object"
-          ? parsed.sentTelemetryFingerprints
-          : {},
-      rejectedTelemetry:
-        parsed?.rejectedTelemetry && typeof parsed.rejectedTelemetry === "object"
-          ? parsed.rejectedTelemetry
-          : {},
-      questActions:
-        parsed?.questActions && typeof parsed.questActions === "object"
-          ? parsed.questActions
-          : {},
-      lastQuestSyncAt: Number(parsed?.lastQuestSyncAt) || 0,
+      gameRelease: GAME_RELEASE,
+      sentTelemetryRevisions: objectOrEmpty(parsed.sentTelemetryRevisions),
+      sentTelemetryFingerprints: objectOrEmpty(parsed.sentTelemetryFingerprints),
+      rejectedTelemetry: objectOrEmpty(parsed.rejectedTelemetry),
+      questActions: objectOrEmpty(parsed.questActions),
+      lastQuestSyncAt: Number(parsed.lastQuestSyncAt) || 0,
       telemetryAckDigest:
-        typeof parsed?.telemetryAckDigest === "string" ? parsed.telemetryAckDigest : "",
-      loot: readLootState(parsed?.loot),
+        typeof parsed.telemetryAckDigest === "string" ? parsed.telemetryAckDigest : "",
+      loot: readLootState(parsed.loot),
     };
   } catch {
     return emptyState();
@@ -139,12 +144,12 @@ function readState(statePath) {
 
 function writeState(statePath, state) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  const temporary = `${statePath}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-  fs.renameSync(temporary, statePath);
+  const temporaryPath = `${statePath}.tmp`;
+  fs.writeFileSync(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  fs.renameSync(temporaryPath, statePath);
 }
 
-function stateKey(filePath, recordKey) {
+function buildStateKey(filePath, recordKey) {
   return `${path.resolve(filePath)}::${recordKey}`;
 }
 
@@ -154,7 +159,7 @@ function outboundQuestActions(database) {
   return actions;
 }
 
-function validQuestAction(value) {
+function isValidQuestAction(value) {
   return (
     value &&
     typeof value === "object" &&
@@ -165,21 +170,31 @@ function validQuestAction(value) {
   );
 }
 
-function invalidDeviceToken(error) {
+function isInvalidDeviceToken(error) {
   return String(error?.message || "").includes("invalid_device_token");
 }
 
-async function responseBody(response) {
-  const text = await response.text();
-  let body = null;
+async function readResponseBody(response) {
+  const rawBody = await response.text();
 
   try {
-    body = text ? JSON.parse(text) : null;
+    return { rawBody, body: rawBody ? JSON.parse(rawBody) : null };
   } catch {
-    body = null;
+    return { rawBody, body: null };
   }
+}
 
-  return { text, body };
+// Whether the server confirms that it stored exactly this record.
+function isReceiptFor(receipt, record) {
+  return (
+    Boolean(receipt) &&
+    ["created", "duplicate"].includes(receipt.status) &&
+    Number.isSafeInteger(receipt.recordId) &&
+    receipt.recordId > 0 &&
+    receipt.streamKey === record.streamKey &&
+    receipt.revision === record.revision &&
+    receipt.receiptKey === telemetryIdempotencyKey(record)
+  );
 }
 
 async function postTelemetry(config, record, fetchImpl) {
@@ -196,23 +211,20 @@ async function postTelemetry(config, record, fetchImpl) {
     headers: {
       Authorization: `Bearer ${config.deviceToken}`,
       "Content-Type": "application/json",
-      "X-Guildweaver-Release": "forever-live",
+      "X-Guildweaver-Release": GAME_RELEASE,
       "Idempotency-Key": telemetryIdempotencyKey(record),
     },
     body: JSON.stringify(telemetryTransportBody(record)),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const { text, body } = await responseBody(response);
+  const { rawBody, body } = await readResponseBody(response);
 
   if (!response.ok) {
-    const detail = httpErrorDetail(response.status, body, text);
+    const detail = httpErrorDetail(response.status, body, rawBody);
     throw new TelemetryRejectedError(response.status, detail);
   }
 
-  if (!body || !["created", "duplicate"].includes(body.status)
-      || !Number.isSafeInteger(body.recordId) || body.recordId <= 0
-      || body.streamKey !== record.streamKey || body.revision !== record.revision
-      || body.receiptKey !== telemetryIdempotencyKey(record)) {
+  if (!isReceiptFor(body, record)) {
     throw new Error("Unverified telemetry receipt; record remains queued");
   }
 
@@ -225,15 +237,15 @@ async function postQuestActions(config, actions, fetchImpl) {
     headers: {
       Authorization: `Bearer ${config.deviceToken}`,
       "Content-Type": "application/json",
-      "X-Guildweaver-Release": "forever-live",
+      "X-Guildweaver-Release": GAME_RELEASE,
     },
     body: JSON.stringify({ actions }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const { text, body } = await responseBody(response);
+  const { rawBody, body } = await readResponseBody(response);
 
   if (!response.ok) {
-    const detail = httpErrorDetail(response.status, body, text);
+    const detail = httpErrorDetail(response.status, body, rawBody);
     throw new Error(`Holdfast rejected quest actions: ${detail}`);
   }
 
@@ -245,10 +257,10 @@ async function getQuestSnapshot(config, fetchImpl) {
     headers: { Authorization: `Bearer ${config.deviceToken}` },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const { text, body } = await responseBody(response);
+  const { rawBody, body } = await readResponseBody(response);
 
   if (!response.ok) {
-    const detail = httpErrorDetail(response.status, body, text);
+    const detail = httpErrorDetail(response.status, body, rawBody);
     throw new Error(`Holdfast quest sync failed: ${detail}`);
   }
 
@@ -262,6 +274,15 @@ async function getQuestSnapshot(config, fetchImpl) {
   }
 
   return body;
+}
+
+// Identifies a set of acknowledgements, so the inbox is only rewritten when
+// they change. Empty when there are none.
+function acknowledgementDigest(acknowledged) {
+  const entries = Object.entries(acknowledged);
+  if (!entries.length) return "";
+  entries.sort(([left], [right]) => (left < right ? -1 : 1));
+  return createHash("sha1").update(JSON.stringify(entries)).digest("hex").slice(0, 16);
 }
 
 export async function syncOnce(
@@ -318,6 +339,12 @@ export async function syncOnce(
   let stopUploads = false;
   const uploadStartedAt = now();
   let pausedAuctionUntil = auctionPausedUntil.get(config.telemetryEndpoint) || 0;
+  const isAuctionPaused = (record) => isAuctionScan(record) && now() < pausedAuctionUntil;
+  // The time limit never stops a pass's first upload.
+  const isUploadBudgetSpent = () =>
+    stopUploads ||
+    uploadAttempts >= maxUploadAttempts ||
+    (uploadAttempts > 0 && now() - uploadStartedAt >= uploadBudgetMs);
 
   try {
     for (const filePath of files) {
@@ -326,16 +353,16 @@ export async function syncOnce(
       try {
         signature = fileSignature(fs.statSync(filePath));
       } catch {
-        signature = null;
+        // Reading the file below reports why it cannot be used.
       }
 
-      const settled = fileCache.get(cacheKey);
-      if (!domains && !manual && !reconcileState && signature && settled?.signature === signature) {
+      const settledFile = fileCache.get(cacheKey);
+      if (!domains && !manual && !reconcileState && signature && settledFile?.signature === signature) {
         unchangedFiles += 1;
-        telemetryDiscovered += settled.telemetryCount;
-        telemetrySkipped += settled.telemetryCount;
-        for (const actionId of settled.questActionIds) currentQuestActionIds.add(actionId);
-        for (const [streamKey, fingerprint] of settled.telemetryAcks || []) acknowledge(streamKey, fingerprint);
+        telemetryDiscovered += settledFile.telemetryCount;
+        telemetrySkipped += settledFile.telemetryCount;
+        for (const actionId of settledFile.questActionIds) currentQuestActionIds.add(actionId);
+        for (const [streamKey, fingerprint] of settledFile.telemetryAcks || []) acknowledge(streamKey, fingerprint);
         continue;
       }
       if (!domains) fileCache.delete(cacheKey);
@@ -344,7 +371,7 @@ export async function syncOnce(
       let fileOutstanding = false;
       const fileQuestActionIds = [];
       const fileTelemetryAcks = [];
-      const delivered = (streamKey, rawRecord) => {
+      const markDelivered = (streamKey, rawRecord) => {
         fileTelemetryAcks.push([streamKey, rawRecord?.fingerprint]);
         acknowledge(streamKey, rawRecord?.fingerprint);
       };
@@ -370,7 +397,7 @@ export async function syncOnce(
       // Character data arrives as one telemetry stream per data type. Older
       // addons also kept whole snapshots in sync.outbound.characters for the
       // retired /api/bridge/characters/snapshot endpoint; those are ignored.
-      const telemetryPrefix = stateKey(filePath, "telemetry:");
+      const telemetryPrefix = buildStateKey(filePath, "telemetry:");
       const currentTelemetryKeys = new Set();
 
       for (const [streamKey, rawRecord] of Object.entries(outboundTelemetry(database))) {
@@ -381,8 +408,7 @@ export async function syncOnce(
 
         try {
           record = normalizeTelemetryRecord(streamKey, rawRecord);
-          if (database.meta?.releaseValidation?.reason === "live_realm_unavailable"
-              && record.envelope.eventType === "auction_scan") {
+          if (database.meta?.releaseValidation?.reason === "live_realm_unavailable" && isAuctionScan(record)) {
             // A realm-free save can contain scans queued before the fix,
             // including surname-shaped realm values. Do not publish or
             // acknowledge them until a trustworthy market scope is available.
@@ -395,9 +421,9 @@ export async function syncOnce(
           continue;
         }
 
-        const key = stateKey(filePath, `telemetry:${record.streamKey}`);
+        const key = buildStateKey(filePath, `telemetry:${record.streamKey}`);
         const previousRevision = Number(state.sentTelemetryRevisions[key]) || 0;
-        const forceStateReplay = reconcileState && replayOnReconcile(record);
+        const forceStateReplay = reconcileState && shouldReplayOnReconcile(record);
         const rejection = state.rejectedTelemetry[key];
 
         if (rejection && rejection.fingerprint !== record.fingerprint) {
@@ -410,43 +436,29 @@ export async function syncOnce(
           continue;
         }
 
-        if (
-          !forceStateReplay &&
+        const sentFingerprint = state.sentTelemetryFingerprints[key];
+        const wasAlreadySent =
           previousRevision >= record.revision &&
-          !(record.kind === "state" && revisionReset(record.fingerprint, state.sentTelemetryFingerprints[key]))
-        ) {
+          !(record.kind === "state" && hasRevisionReset(record.fingerprint, sentFingerprint));
+        const isUnchangedState =
+          record.kind === "state" && record.fingerprint && sentFingerprint === record.fingerprint;
+
+        if (!forceStateReplay && wasAlreadySent) {
           telemetrySkipped += 1;
-          delivered(streamKey, rawRecord);
+          markDelivered(streamKey, rawRecord);
           continue;
         }
 
-        if (
-          !forceStateReplay &&
-          record.kind === "state" &&
-          record.fingerprint &&
-          state.sentTelemetryFingerprints[key] === record.fingerprint
-        ) {
+        if (!forceStateReplay && isUnchangedState) {
           state.sentTelemetryRevisions[key] = record.revision;
           stateDirty = true;
           telemetrySkipped += 1;
-          delivered(streamKey, rawRecord);
+          markDelivered(streamKey, rawRecord);
           log(`Skipped unchanged telemetry ${record.streamKey} revision ${record.revision}.`);
           continue;
         }
 
-        if (!config.telemetryEndpoint) {
-          telemetryDeferred += 1;
-          fileOutstanding = true;
-          continue;
-        }
-
-        if (record.envelope.eventType === "auction_scan" && now() < pausedAuctionUntil) {
-          telemetryDeferred += 1;
-          fileOutstanding = true;
-          continue;
-        }
-        if (stopUploads || uploadAttempts >= maxUploadAttempts
-            || (uploadAttempts > 0 && now() - uploadStartedAt >= uploadBudgetMs)) {
+        if (!config.telemetryEndpoint || isAuctionPaused(record) || isUploadBudgetSpent()) {
           telemetryDeferred += 1;
           fileOutstanding = true;
           continue;
@@ -454,34 +466,38 @@ export async function syncOnce(
 
         uploadAttempts += 1;
         const startedAt = now();
-        const correlation = trace ? telemetryIdempotencyKey(record) : null;
-        const emit = (stage, level, message, fields = {}) => {
+        const traceId = trace ? telemetryIdempotencyKey(record) : null;
+        const traceUpload = (stage, level, message, fields = {}) => {
           if (!trace) return;
-          try { trace({ level, domain: record.envelope.eventType, traceId: correlation, stage, revision: record.revision, message, ...fields }); } catch {}
+          try {
+            trace({ level, domain: record.envelope.eventType, traceId, stage, revision: record.revision, message, ...fields });
+          } catch {
+            // Tracing never affects delivery.
+          }
         };
-        emit("upload_start", "DEBUG", "Telemetry upload started");
+        traceUpload("upload_start", "DEBUG", "Telemetry upload started");
         try {
           const result = await postTelemetry(config, record, fetchImpl);
           consecutiveUploadFailures = 0;
-          emit("receipt_verified", "DEBUG", "Verified persisted telemetry receipt", { elapsedMs: now() - startedAt, recordId: result?.recordId ?? null });
+          traceUpload("receipt_verified", "DEBUG", "Verified persisted telemetry receipt", { elapsedMs: now() - startedAt, recordId: result?.recordId ?? null });
           state.sentTelemetryRevisions[key] = record.revision;
           if (record.fingerprint) {
             state.sentTelemetryFingerprints[key] = record.fingerprint;
           }
-          if (state.rejectedTelemetry[key]) delete state.rejectedTelemetry[key];
+          delete state.rejectedTelemetry[key];
           stateDirty = true;
           telemetrySent += 1;
-          delivered(streamKey, rawRecord);
+          markDelivered(streamKey, rawRecord);
           log(
             `Synced telemetry ${record.envelope.eventType} revision ${record.revision}` +
               (result?.status ? ` (${result.status})` : ""),
           );
         } catch (error) {
-          emit("upload_failed", "ERROR", "Telemetry upload failed", { elapsedMs: now() - startedAt, httpStatus: error.status ?? null });
-          if (invalidDeviceToken(error)) throw error;
+          traceUpload("upload_failed", "ERROR", "Telemetry upload failed", { elapsedMs: now() - startedAt, httpStatus: error.status ?? null });
+          if (isInvalidDeviceToken(error)) throw error;
           telemetryFailed += 1;
 
-          if (error instanceof TelemetryRejectedError && permanentRejection(error.status)) {
+          if (error instanceof TelemetryRejectedError && isPermanentRejection(error.status)) {
             telemetryRejected += 1;
             if (!rejection) {
               log(
@@ -493,7 +509,7 @@ export async function syncOnce(
               fingerprint: record.fingerprint,
               revision: record.revision,
               status: error.status,
-              error: String(error.detail).slice(0, 500),
+              error: String(error.detail).slice(0, MAX_REJECTION_DETAIL_LENGTH),
               rejectedAt: rejection?.rejectedAt ?? now(),
             };
             stateDirty = true;
@@ -501,18 +517,22 @@ export async function syncOnce(
           }
 
           fileOutstanding = true;
-          if (error instanceof TelemetryRejectedError && error.detail === "auction_ingestion_paused"
-              && record.envelope.eventType === "auction_scan") {
+          const isAuctionPauseResponse =
+            error instanceof TelemetryRejectedError &&
+            error.detail === "auction_ingestion_paused" &&
+            isAuctionScan(record);
+          if (isAuctionPauseResponse) {
             pausedAuctionUntil = now() + AUCTION_PAUSE_MS;
-            if (auctionPausedUntil.size >= MAX_FILE_WARNINGS) auctionPausedUntil.clear();
+            if (auctionPausedUntil.size >= MAX_PAUSED_ENDPOINTS) auctionPausedUntil.clear();
             auctionPausedUntil.set(config.telemetryEndpoint, pausedAuctionUntil);
           } else {
             // A record-specific server error must not starve later streams.
-            // Stop after three consecutive failures or an actual timeout.
+            // Stop after several in a row, a timeout or local backpressure.
             transientUploadFailure = true;
             consecutiveUploadFailures += 1;
-            stopUploads = consecutiveUploadFailures >= 3
-              || error.name === "TimeoutError" || error.name === "AbortError" || error.name === "BridgeBackpressureError";
+            stopUploads =
+              consecutiveUploadFailures >= MAX_CONSECUTIVE_UPLOAD_FAILURES ||
+              UPLOAD_STOPPING_ERRORS.has(error.name);
           }
           log(`Telemetry ${record.streamKey} remains queued: ${error.message}`);
         }
@@ -520,35 +540,39 @@ export async function syncOnce(
 
       // Streams the addon has dropped (pruned events, removed characters) no
       // longer need dedupe bookkeeping; without this the state file only grows.
-      if (!domains) for (const store of [
-        state.sentTelemetryRevisions,
-        state.sentTelemetryFingerprints,
-        state.rejectedTelemetry,
-      ]) {
-        for (const key of Object.keys(store)) {
-          if (key.startsWith(telemetryPrefix) && !currentTelemetryKeys.has(key)) {
-            delete store[key];
-            stateDirty = true;
+      if (!domains) {
+        for (const store of [
+          state.sentTelemetryRevisions,
+          state.sentTelemetryFingerprints,
+          state.rejectedTelemetry,
+        ]) {
+          for (const key of Object.keys(store)) {
+            if (key.startsWith(telemetryPrefix) && !currentTelemetryKeys.has(key)) {
+              delete store[key];
+              stateDirty = true;
+            }
           }
         }
       }
 
-      if (questsEnabled) for (const [actionId, action] of Object.entries(outboundQuestActions(database))) {
-        currentQuestActionIds.add(actionId);
-        fileQuestActionIds.push(actionId);
-        if (state.questActions[actionId]) continue;
+      if (questsEnabled) {
+        for (const [actionId, action] of Object.entries(outboundQuestActions(database))) {
+          currentQuestActionIds.add(actionId);
+          fileQuestActionIds.push(actionId);
+          if (state.questActions[actionId]) continue;
 
-        if (!validQuestAction(action)) {
-          state.questActions[actionId] = {
-            status: "rejected",
-            error: "invalid_local_quest_action",
-            updatedAt: now(),
-          };
-          stateDirty = true;
-          continue;
+          if (!isValidQuestAction(action)) {
+            state.questActions[actionId] = {
+              status: "rejected",
+              error: "invalid_local_quest_action",
+              updatedAt: now(),
+            };
+            stateDirty = true;
+            continue;
+          }
+
+          pendingQuestActions.set(actionId, action);
         }
-
-        pendingQuestActions.set(actionId, action);
       }
 
       flushState();
@@ -572,9 +596,9 @@ export async function syncOnce(
   if (pendingQuestActions.size > 0) {
     let results = [];
     try {
-      results = await postQuestActions(config, [...pendingQuestActions.values()].slice(0, 100), fetchImpl);
+      results = await postQuestActions(config, [...pendingQuestActions.values()].slice(0, QUEST_ACTION_BATCH_SIZE), fetchImpl);
     } catch (error) {
-      if (invalidDeviceToken(error)) throw error;
+      if (isInvalidDeviceToken(error)) throw error;
       questSyncFailed = true;
       log(`Quest actions remain queued: ${error.message}`);
     }
@@ -600,10 +624,12 @@ export async function syncOnce(
     writeState(config.statePath, state);
   }
 
-  if (!domains) for (const actionId of Object.keys(state.questActions)) {
-    if (!currentQuestActionIds.has(actionId)) {
-      delete state.questActions[actionId];
-      stateDirty = true;
+  if (!domains) {
+    for (const actionId of Object.keys(state.questActions)) {
+      if (!currentQuestActionIds.has(actionId)) {
+        delete state.questActions[actionId];
+        stateDirty = true;
+      }
     }
   }
   flushState();
@@ -619,12 +645,7 @@ export async function syncOnce(
   const acknowledged = Object.fromEntries(
     [...acknowledgedTelemetry].filter(([, fingerprint]) => fingerprint !== null),
   );
-  const ackDigest = Object.keys(acknowledged).length
-    ? createHash("sha1")
-        .update(JSON.stringify(Object.entries(acknowledged).sort(([left], [right]) => (left < right ? -1 : 1))))
-        .digest("hex")
-        .slice(0, 16)
-    : "";
+  const ackDigest = acknowledgementDigest(acknowledged);
 
   // A scoped pass must not replace the complete acknowledgement mailbox.
   // Its persisted revisions are picked up and acknowledged by the next full pass.
@@ -642,18 +663,20 @@ export async function syncOnce(
   // Wishlists and the BoE watchlist: their own schedule, digest and file.
   // Run before the quest snapshot and never allowed to throw, so neither
   // can hold the other up.
-  let loot = { status: "skipped" };
-  if (wishlistEnabled) try {
-    const before = JSON.stringify(state.loot);
-    if (manual) state.loot.lastSyncAt = 0;
-    loot = await syncLoot(config, state.loot, { fetchImpl, log, now });
-    if (JSON.stringify(state.loot) !== before) {
-      stateDirty = true;
-      flushState();
+  let lootResult = { status: "skipped" };
+  if (wishlistEnabled) {
+    try {
+      const lootStateBefore = JSON.stringify(state.loot);
+      if (manual) state.loot.lastSyncAt = 0;
+      lootResult = await syncLoot(config, state.loot, { fetchImpl, log, now });
+      if (JSON.stringify(state.loot) !== lootStateBefore) {
+        stateDirty = true;
+        flushState();
+      }
+    } catch (error) {
+      log(`Loot sync failed: ${error.message}`);
+      lootResult = { status: "failed" };
     }
-  } catch (error) {
-    log(`Loot sync failed: ${error.message}`);
-    loot = { status: "failed" };
   }
 
   const timestamp = now();
@@ -664,26 +687,26 @@ export async function syncOnce(
 
   if (questsEnabled && (manual || questSyncDue)) {
     try {
-    const snapshot = await getQuestSnapshot(config, fetchImpl);
-    const acknowledgedQuestActions = [...currentQuestActionIds].filter(
-      (actionId) => state.questActions[actionId],
-    );
-    const inbox = writeBridgeInbox(config, {
-      quests: snapshot,
-      acknowledgedQuestActions,
-    });
-
-    state.lastQuestSyncAt = timestamp;
-    writeState(config.statePath, state);
-    questSnapshotUpdated = inbox.changed;
-
-    if (inbox.changed) {
-      log(
-        `Quest inbox updated to Holdfast revision ${snapshot.revision}; /reload to apply in WoW.`,
+      const snapshot = await getQuestSnapshot(config, fetchImpl);
+      const acknowledgedQuestActions = [...currentQuestActionIds].filter(
+        (actionId) => state.questActions[actionId],
       );
-    }
+      const inbox = writeBridgeInbox(config, {
+        quests: snapshot,
+        acknowledgedQuestActions,
+      });
+
+      state.lastQuestSyncAt = timestamp;
+      writeState(config.statePath, state);
+      questSnapshotUpdated = inbox.changed;
+
+      if (inbox.changed) {
+        log(
+          `Quest inbox updated to Holdfast revision ${snapshot.revision}; /reload to apply in WoW.`,
+        );
+      }
     } catch (error) {
-      if (invalidDeviceToken(error)) throw error;
+      if (isInvalidDeviceToken(error)) throw error;
       questSyncFailed = true;
       // Honor the normal polling interval even if the endpoint is unavailable.
       state.lastQuestSyncAt = timestamp;
@@ -709,7 +732,7 @@ export async function syncOnce(
     questSnapshotUpdated,
     questSyncFailed,
     transientUploadFailure,
-    lootSync: loot.status,
+    lootSync: lootResult.status,
     reconciledState: Boolean(reconcileState),
     domains: domains ? [...domains] : ["all"],
   };

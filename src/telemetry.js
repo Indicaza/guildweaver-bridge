@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
-export const TELEMETRY_SCHEMA_VERSION = 1;
-export const TELEMETRY_KINDS = new Set(["state", "event"]);
+const TELEMETRY_SCHEMA_VERSION = 1;
+const TELEMETRY_KINDS = new Set(["state", "event"]);
 
 function optionalString(value) {
   if (value === null || value === undefined) return null;
@@ -9,17 +9,19 @@ function optionalString(value) {
   return normalized || null;
 }
 
-function validTimestamp(value) {
+function isValidTimestamp(value) {
   return (
     (typeof value === "number" && Number.isFinite(value) && value >= 0) ||
     (typeof value === "string" && value.trim().length > 0)
   );
 }
 
-function appendStable(parts, value) {
+// The text a fingerprint is computed from. Any change to it changes every
+// fingerprint and idempotency key, and resends everything.
+function appendWithSortedKeys(parts, value) {
   if (Array.isArray(value)) {
     parts.push("[");
-    for (const entry of value) appendStable(parts, entry);
+    for (const entry of value) appendWithSortedKeys(parts, entry);
     parts.push("]");
     return;
   }
@@ -28,7 +30,7 @@ function appendStable(parts, value) {
     parts.push("{");
     for (const key of Object.keys(value).sort()) {
       parts.push(JSON.stringify(key), ":");
-      appendStable(parts, value[key]);
+      appendWithSortedKeys(parts, value[key]);
       parts.push(",");
     }
     parts.push("}");
@@ -40,7 +42,7 @@ function appendStable(parts, value) {
 
 export function telemetryPayloadFingerprint(payload) {
   const parts = [];
-  appendStable(parts, payload);
+  appendWithSortedKeys(parts, payload);
   return crypto.createHash("sha256").update(parts.join("")).digest("hex");
 }
 
@@ -74,8 +76,8 @@ export function normalizeTelemetryRecord(streamKey, record) {
     );
   }
 
-  const candidates = [envelope, envelope?.payload];
-  if (candidates.some((value) => /\b(beta|ptr)\b/i.test(value?.realm || ""))) {
+  const realmSources = [envelope, envelope.payload];
+  if (realmSources.some((source) => /\b(beta|ptr)\b/i.test(source?.realm || ""))) {
     throw new Error("beta_game_data_rejected");
   }
 
@@ -84,7 +86,7 @@ export function normalizeTelemetryRecord(streamKey, record) {
     throw new Error(`Telemetry ${streamKey} is missing eventType`);
   }
 
-  if (!validTimestamp(envelope.capturedAt)) {
+  if (!isValidTimestamp(envelope.capturedAt)) {
     throw new Error(`Telemetry ${streamKey} has an invalid capturedAt`);
   }
 
@@ -109,7 +111,6 @@ export function normalizeTelemetryRecord(streamKey, record) {
     ...envelope,
     schemaVersion: TELEMETRY_SCHEMA_VERSION,
     eventType,
-    capturedAt: envelope.capturedAt,
     gameBuild:
       envelope.gameBuild && typeof envelope.gameBuild === "object"
         ? envelope.gameBuild
@@ -121,7 +122,6 @@ export function normalizeTelemetryRecord(streamKey, record) {
     guildId: optionalString(envelope.guildId),
     ...(sessionId ? { sessionId } : {}),
     ...(checkpoint ? { checkpoint } : {}),
-    payload: envelope.payload,
   };
 
   return {
