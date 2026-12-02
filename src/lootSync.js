@@ -4,8 +4,10 @@
 //
 // It has its own change tracking, apart from the quest inbox: the file is
 // rewritten when its own content digest changes, so a wishlist edit reaches
-// the game whether or not a quest did. WoW reads the file at login or
-// /reload, never while playing.
+// the game whether or not a quest did, and an unchanged answer never
+// touches the file. WoW reads the file at login or /reload, never while
+// playing: a /reload is only worth it after this file changed, and only a
+// wishlist change (not a refreshed BoE value) is announced as needing one.
 //
 // Whatever goes wrong (the website is down or older, the answer is not
 // what the contract says, it is older than what was last written), the
@@ -18,12 +20,17 @@ import { createHash } from "node:crypto";
 import { readGeneratedMarker, writeLootInbox } from "./bridgeInbox.js";
 
 const LOOT_SCHEMA_VERSION = 1;
+// Additions to schema 1 that older add-ons ignore (holdfast
+// docs/DUNGEON_LOOT.md): 2 adds item.instanceId and item.sources.
+const LOOT_CONTRACT_VERSION = 2;
 // Bounds on what is written into the game folder, whatever the server sends.
 export const LOOT_LIMITS = Object.freeze({
   responseBytes: 2 * 1024 * 1024,
   characters: 20,
   aliases: 8,
   wishlistItems: 200,
+  itemSources: 3,
+  label: 80,
   markets: 4,
   boeItems: 300,
   note: 140,
@@ -41,13 +48,13 @@ const CONFIDENCES = new Set(["high", "medium"]);
 const ITEM_KEY_PATTERN = /^i:(\d+)(:s-?\d+)?(:b\d+(\.\d+)*)?$/;
 
 export function emptyLootState() {
-  return { etag: "", digest: "", revision: 0, generatedAt: 0, lastSyncAt: 0, unsupportedUntil: 0 };
+  return { etag: "", digest: "", wishlistDigest: "", revision: 0, generatedAt: 0, lastSyncAt: 0, unsupportedUntil: 0 };
 }
 
 export function readLootState(value) {
   const state = emptyLootState();
   if (!value || typeof value !== "object") return state;
-  for (const key of ["etag", "digest"]) if (typeof value[key] === "string") state[key] = value[key];
+  for (const key of ["etag", "digest", "wishlistDigest"]) if (typeof value[key] === "string") state[key] = value[key];
   for (const key of ["revision", "generatedAt", "lastSyncAt", "unsupportedUntil"]) {
     if (Number.isFinite(Number(value[key])) && Number(value[key]) > 0) state[key] = Number(value[key]);
   }
@@ -85,6 +92,23 @@ function requireList(value, label) {
   return value;
 }
 
+// Where an item drops (contract 2). An addition older add-ons ignore, so a
+// malformed source is left out rather than costing the wishlist.
+function normalizeItemSources(raw) {
+  if (!Array.isArray(raw)) return [];
+  const sources = [];
+  for (const entry of raw) {
+    if (sources.length >= LOOT_LIMITS.itemSources) break;
+    if (!isObject(entry) || !Number.isSafeInteger(entry.instanceId) || entry.instanceId < 1 || entry.instanceId > MAX_ITEM_ID) continue;
+    const label = (value, max = LOOT_LIMITS.label) => (typeof value === "string" ? value.slice(0, max) : "");
+    sources.push({
+      instanceId: entry.instanceId, dungeon: label(entry.dungeon), boss: label(entry.boss), kind: label(entry.kind, 24), confidence: label(entry.confidence, 24),
+      npcId: Number.isSafeInteger(entry.npcId) && entry.npcId > 0 && entry.npcId <= MAX_ITEM_ID ? entry.npcId : null,
+    });
+  }
+  return sources;
+}
+
 function requireItemKey(value, itemId, label) {
   const match = typeof value === "string" ? ITEM_KEY_PATTERN.exec(value) : null;
   if (!match || Number(match[1]) !== itemId) rejectSnapshot(`${label} is not a key of item ${itemId}`);
@@ -103,6 +127,8 @@ function normalizeWishlistItem(raw, label) {
     name: requireText(raw.name, `${label}.name`, LOOT_LIMITS.name, { optional: true }),
     qualityId: raw.qualityId === undefined || raw.qualityId === null ? null : requireInteger(raw.qualityId, `${label}.qualityId`, { max: 20 }),
     source: requireText(raw.source, `${label}.source`, LOOT_LIMITS.name, { optional: true }),
+    instanceId: Number.isSafeInteger(raw.instanceId) && raw.instanceId > 0 && raw.instanceId <= MAX_ITEM_ID ? raw.instanceId : null,
+    sources: normalizeItemSources(raw.sources),
   };
 }
 
@@ -186,7 +212,7 @@ export function normalizeLootSnapshot(body) {
     boe: { floorCopper: requireInteger(boe.floorCopper, "boe.floorCopper", { min: 1 }), maxAgeSeconds: requireInteger(boe.maxAgeSeconds, "boe.maxAgeSeconds", { min: 60 }), markets },
     auctionCapture: normalizeAuctionCapture(body.auctionCapture),
   };
-  return { ...snapshot, digest: lootContentDigest(snapshot) };
+  return { ...snapshot, digest: lootContentDigest(snapshot), wishlistDigest: wishlistContentDigest(snapshot) };
 }
 
 function stringifyWithSortedKeys(value) {
@@ -201,19 +227,29 @@ export function lootContentDigest({ revision, characters, boe, auctionCapture: c
   return createHash("sha256").update(stringifyWithSortedKeys({ revision, characters, boe, ...(capture ? { auctionCapture: capture } : {}) })).digest("hex").slice(0, 16);
 }
 
+// The wishlists alone: what decides whether a new file is worth a /reload.
+// BoE values and the capture switch also live in the file, but a refreshed
+// price is no reason to interrupt a game.
+export function wishlistContentDigest({ characters }) {
+  return createHash("sha256").update(stringifyWithSortedKeys(characters)).digest("hex").slice(0, 16);
+}
+
 function lootInboxMarker(digest) {
   return `-- Guildweaver Bridge loot ${digest}`;
 }
 
 // Lua string: every control character escaped, so website text can only
-// ever be data.
-function quoteLuaString(value) {
+// ever be data. A lone UTF-16 surrogate has no UTF-8 form: it is written as
+// U+FFFD, or the file would not read back as written and every later write
+// would fail.
+export function quoteLuaString(value) {
   let quoted = '"';
   for (const character of String(value)) {
     const code = character.codePointAt(0);
     if (character === "\\") quoted += "\\\\";
     else if (character === '"') quoted += '\\"';
     else if (code < 32 || code === 127) quoted += `\\${String(code).padStart(3, "0")}`;
+    else if (code >= 0xd800 && code <= 0xdfff) quoted += "\uFFFD";
     else quoted += character;
   }
   return `${quoted}"`;
@@ -224,11 +260,20 @@ function formatLuaNumber(value) {
   return String(value);
 }
 
+function itemSourcesSource(sources) {
+  if (!sources?.length) return "";
+  return `, sources = { ${sources.map((source) => `{ instanceId = ${formatLuaNumber(source.instanceId)}, dungeon = ${quoteLuaString(source.dungeon)}, boss = ${quoteLuaString(source.boss)}`
+    + `, kind = ${quoteLuaString(source.kind)}, confidence = ${quoteLuaString(source.confidence)}${source.npcId ? `, npcId = ${formatLuaNumber(source.npcId)}` : ""} }`).join(", ")} }`;
+}
+
 // One item per line and short keys for the watchlist, so the file stays
 // small: a few hundred bytes per wishlist item, about fifty per BoE item.
-export function lootInboxSource(snapshot) {
+// `writtenAt` (when this content was written, Unix seconds) is outside the
+// digest: the file is only ever rewritten when the digest changes.
+export function lootInboxSource(snapshot, { writtenAt = 0 } = {}) {
   const lines = [lootInboxMarker(snapshot.digest), "local _, GW = ...", "", "GW.BridgeLoot = {",
-    `    schemaVersion = ${LOOT_SCHEMA_VERSION}, digest = ${quoteLuaString(snapshot.digest)}, revision = ${formatLuaNumber(snapshot.revision)}, generatedAt = ${formatLuaNumber(snapshot.generatedAt)},`,
+    `    schemaVersion = ${LOOT_SCHEMA_VERSION}, contractVersion = ${LOOT_CONTRACT_VERSION}, digest = ${quoteLuaString(snapshot.digest)}, revision = ${formatLuaNumber(snapshot.revision)}, generatedAt = ${formatLuaNumber(snapshot.generatedAt)},`
+      + `${writtenAt > 0 ? ` writtenAt = ${formatLuaNumber(writtenAt)},` : ""}`,
     "    characters = {"];
   for (const entry of snapshot.characters) {
     lines.push(`        { id = ${quoteLuaString(entry.id)}, name = ${quoteLuaString(entry.name)}, realm = ${quoteLuaString(entry.realm)}, region = ${quoteLuaString(entry.region)},`
@@ -237,7 +282,8 @@ export function lootInboxSource(snapshot) {
     for (const item of entry.wishlist.items) {
       lines.push(`            { itemId = ${formatLuaNumber(item.itemId)}, itemKey = ${quoteLuaString(item.itemKey)}, priority = ${quoteLuaString(item.priority)}`
         + `${item.note ? `, note = ${quoteLuaString(item.note)}` : ""}${item.name ? `, name = ${quoteLuaString(item.name)}` : ""}`
-        + `${item.qualityId === null ? "" : `, qualityId = ${formatLuaNumber(item.qualityId)}`}${item.source ? `, source = ${quoteLuaString(item.source)}` : ""} },`);
+        + `${item.qualityId === null ? "" : `, qualityId = ${formatLuaNumber(item.qualityId)}`}${item.source ? `, source = ${quoteLuaString(item.source)}` : ""}`
+        + `${item.instanceId ? `, instanceId = ${formatLuaNumber(item.instanceId)}` : ""}${itemSourcesSource(item.sources)} },`);
     }
     lines.push("          } } },");
   }
@@ -345,14 +391,17 @@ export async function syncLoot(config, state, { fetchImpl = fetch, log = console
 
   let written;
   try {
-    written = writeLootInbox(config, lootInboxSource(snapshot));
+    written = writeLootInbox(config, lootInboxSource(snapshot, { writtenAt: Math.floor(timestamp / 1000) }));
   } catch (error) {
     log(`Could not write the loot inbox: ${error.message}`);
     return { status: "failed" };
   }
-  Object.assign(state, { etag: answer.etag, digest: snapshot.digest, revision: snapshot.revision, generatedAt: snapshot.generatedAt });
+  const wishlistChanged = written.changed && snapshot.wishlistDigest !== state.wishlistDigest;
+  Object.assign(state, { etag: answer.etag, digest: snapshot.digest, wishlistDigest: snapshot.wishlistDigest, revision: snapshot.revision, generatedAt: snapshot.generatedAt });
   if (!written.changed) return { status: "unchanged" };
   const wishlistItemCount = snapshot.characters.reduce((sum, entry) => sum + entry.wishlist.items.length, 0);
-  log(`Loot inbox updated (wishlist revision ${snapshot.revision}, ${wishlistItemCount} wanted item${wishlistItemCount === 1 ? "" : "s"} on ${snapshot.characters.length} character${snapshot.characters.length === 1 ? "" : "s"}); /reload to apply in WoW.`);
-  return { status: "updated", revision: snapshot.revision, characters: snapshot.characters.length, wanted: wishlistItemCount };
+  log(wishlistChanged
+    ? `Loot inbox updated (wishlist revision ${snapshot.revision}, ${wishlistItemCount} wanted item${wishlistItemCount === 1 ? "" : "s"} on ${snapshot.characters.length} character${snapshot.characters.length === 1 ? "" : "s"}); /reload to apply in WoW.`
+    : `Loot inbox refreshed (BoE values or Auction House capture; wishlists unchanged); WoW picks it up at the next login or /reload.`);
+  return { status: "updated", revision: snapshot.revision, characters: snapshot.characters.length, wanted: wishlistItemCount, wishlistChanged };
 }
