@@ -110,15 +110,25 @@ class LuaReader {
 
     this.index += 1;
     let output = "";
+    // A Lua "\ddd" escape is one byte, not one character: consecutive byte
+    // escapes are decoded together as UTF-8 (e.g. "\195\164" is "ä").
+    let bytes = [];
+    const flushBytes = () => {
+      if (!bytes.length) return;
+      output += Buffer.from(bytes).toString("utf8");
+      bytes = [];
+    };
 
     while (this.index < this.source.length) {
       const character = this.source[this.index++];
 
       if (character === quote) {
+        flushBytes();
         return output;
       }
 
       if (character !== "\\") {
+        flushBytes();
         output += character;
         continue;
       }
@@ -131,6 +141,7 @@ class LuaReader {
       const unescaped = SINGLE_CHARACTER_ESCAPES[escaped];
 
       if (unescaped !== undefined) {
+        flushBytes();
         output += unescaped;
         continue;
       }
@@ -142,10 +153,12 @@ class LuaReader {
           digits += this.source[this.index++];
         }
 
-        output += String.fromCharCode(Number(digits));
+        if (Number(digits) > 255) this.fail("Invalid decimal escape");
+        bytes.push(Number(digits));
         continue;
       }
 
+      flushBytes();
       output += escaped;
     }
 
