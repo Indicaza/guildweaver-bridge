@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArchiveConfig } from "./archive/settings.js";
+import { guardDataRoot } from "./dataRootGuard.js";
 
 const DEFAULT_HOLDFAST_URL = "https://holdfast-tddi.onrender.com";
 const UPDATE_CHANNELS = new Set(["edge", "beta", "stable"]);
@@ -50,7 +51,7 @@ export function loadConfig(configPath = "guildweaver-bridge.json") {
   const parsed = fs.existsSync(resolved)
     ? JSON.parse(fs.readFileSync(resolved, "utf8"))
     : {};
-  const dataDirectory = appDataDirectory();
+  const dataDirectory = guardDataRoot(appDataDirectory());
   const holdfastUrl = normalizeUrl(parsed.holdfastUrl || DEFAULT_HOLDFAST_URL);
   const addonUpdateChannel = String(parsed.addonUpdateChannel || "edge").toLowerCase();
   const bridgeUpdateChannel = String(

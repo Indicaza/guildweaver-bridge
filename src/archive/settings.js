@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./fsutil.js";
+import { guardDataRoot } from "../dataRootGuard.js";
 
 export const ARCHIVE_DEFAULTS = Object.freeze({
   reserveBytes: 2 * 1024 * 1024 * 1024,
@@ -43,7 +44,7 @@ export function readArchiveSettings(config, { env = process.env } = {}) {
   const configured = typeof saved.root === "string" && saved.root ? saved.root : base.root || defaultArchiveRoot(config, env);
   return {
     enabled,
-    root: configured ? path.resolve(configured) : null,
+    root: configured ? guardDataRoot(path.resolve(configured)) : null,
     reserveBytes: base.reserveBytes ?? ARCHIVE_DEFAULTS.reserveBytes,
     minPollSeconds: base.minPollSeconds ?? ARCHIVE_DEFAULTS.minPollSeconds,
     maxBatchesPerPass: base.maxBatchesPerPass ?? ARCHIVE_DEFAULTS.maxBatchesPerPass,

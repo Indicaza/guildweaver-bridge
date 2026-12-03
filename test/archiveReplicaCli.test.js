@@ -16,7 +16,7 @@ function setup() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gw-archive-cli-"));
   const credentialsPath = path.join(directory, "credentials.json");
   fs.writeFileSync(credentialsPath, JSON.stringify({ deviceToken: TOKEN }));
-  const config = { holdfastUrl: BASE_URL, credentialsPath, dataDirectory: directory, archive: { reserveBytes: 0, settingsPath: path.join(directory, "archive-settings.json") } };
+  const config = { holdfastUrl: BASE_URL, credentialsPath, dataDirectory: directory, archive: { reserveBytes: 0, root: path.join(directory, "archive"), settingsPath: path.join(directory, "archive-settings.json") } };
   const server = createFakeArchiveServer();
   const agentCalls = [];
   const options = { fetchImpl: server.fetch, log: () => {}, statfs: roomy, notifyAgent: async (_config, args) => { agentCalls.push(args); return "notified"; } };

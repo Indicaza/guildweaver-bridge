@@ -1,9 +1,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isTestSafePath } from "./dataRootGuard.js";
 
 function existingDirectories(values) {
   return values.filter((value) => value && fs.existsSync(value));
+}
+
+// Installs found at default locations. Under the test runner only temp
+// directories qualify, so tests never discover the machine's real WoW.
+function discoveredRoots(roots) {
+  return [...new Set(existingDirectories(roots))].filter((root) => isTestSafePath(root));
 }
 
 function variantRoots(wowDirectories) {
@@ -101,12 +108,12 @@ export function findWowRoots() {
 
   if (process.platform === "darwin") {
     roots.push(...variantRoots(macWowDirectories()));
-    return [...new Set(existingDirectories(roots))];
+    return discoveredRoots(roots);
   }
 
   if (process.platform === "linux") {
     roots.push(...variantRoots(linuxWowDirectories()));
-    return [...new Set(existingDirectories(roots))];
+    return discoveredRoots(roots);
   }
 
   const programFilesX86 = process.env["ProgramFiles(x86)"];
@@ -120,7 +127,7 @@ export function findWowRoots() {
     roots.push(...variantRoots([path.join(drive, "World of Warcraft")]));
   }
 
-  return [...new Set(existingDirectories(roots))];
+  return discoveredRoots(roots);
 }
 
 function accountSavedVariableFiles(wowRoot) {

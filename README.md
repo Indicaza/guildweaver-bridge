@@ -270,6 +270,8 @@ npm run check
 npm test
 ```
 
+`npm test` loads `testSupport/isolateTestEnvironment.js`, which points `GUILDWEAVER_DATA_ROOT`, `APPDATA`, `LOCALAPPDATA`, the XDG directories and the home directory at a throwaway sandbox, so tests never see a running bridge's data, credentials or WoW install. Under the test runner the bridge also refuses any data root outside the temp directory and ignores WoW installs at the default locations (`src/dataRootGuard.js`); production is unaffected.
+
 CI executes the Bridge syntax/tests on Linux, Windows, and macOS. Release CI additionally builds Windows x64, macOS Intel/Apple Silicon, and Linux x64/ARM64 packages.
 
 ## Background commands
