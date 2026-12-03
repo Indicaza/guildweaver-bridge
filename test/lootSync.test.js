@@ -269,16 +269,18 @@ test("a missing or damaged file is written again in full", async () => {
   const context = setup();
   try {
     await context.sync();
-    const good = fs.readFileSync(context.lootPath, "utf8");
+    // The same content, whenever it was written.
+    const content = () => fs.readFileSync(context.lootPath, "utf8").replace(/ writtenAt = \d+,/, "");
+    const good = content();
     // An add-on update replaced the folder.
     fs.rmSync(context.lootPath);
     assert.equal((await context.sync()).lootSync, "updated");
     assert.equal(context.lootRequests().at(-1).options.headers["If-None-Match"], undefined, "no conditional request when the file is not the one last written");
-    assert.equal(fs.readFileSync(context.lootPath, "utf8"), good);
+    assert.equal(content(), good);
     // Something else wrote over it.
     fs.writeFileSync(context.lootPath, "-- not ours\nGW.BridgeLoot = nil\n", "utf8");
     assert.equal((await context.sync()).lootSync, "updated");
-    assert.equal(fs.readFileSync(context.lootPath, "utf8"), good);
+    assert.equal(content(), good);
     // A lost bridge state with the file intact: fetched in full, found identical, not rewritten.
     fs.rmSync(context.config.statePath);
     const written = fs.statSync(context.lootPath).mtimeMs;
@@ -399,5 +401,183 @@ test("the Auction House capture switch is passed on bounded, and anything but a 
     const snapshot = normalizeLootSnapshot({ ...base, auctionCapture: raw });
     assert.deepEqual(snapshot.auctionCapture, { enabled: false }, JSON.stringify(raw));
     assert.match(lootInboxSource(snapshot), /auctionCapture = \{ enabled = false \},/);
+  }
+});
+
+// Contract 2 (holdfast docs/DUNGEON_LOOT.md): where each item drops.
+const MAX_ITEM_ID = 2_147_483_647;
+const SOURCES = [
+  { instanceId: 36, dungeon: "The Deadmines", boss: "Edwin VanCleef", kind: "creature", confidence: "confirmed" },
+  { instanceId: 47, dungeon: "Razorfen Kraul", boss: "Charlga Razorflank", kind: "reference", confidence: "candidate", npcId: 4421 },
+];
+
+function withSources(snapshot = lootSnapshot()) {
+  const [rook, ...rest] = snapshot.characters;
+  const [barb, ...items] = rook.wishlist.items;
+  return { ...snapshot, contractVersion: 2, characters: [{ ...rook, wishlist: { ...rook.wishlist, items: [{ ...barb, instanceId: 36, sources: SOURCES }, ...items] } }, ...rest] };
+}
+
+test("contract 2: dungeon and boss travel with each item, and the file says when it was written", async () => {
+  const context = setup();
+  context.server.loot = withSources();
+  try {
+    assert.equal((await context.sync()).lootSync, "updated");
+    const loot = context.readLoot();
+    assert.equal(loot.schemaVersion, 1, "the schema an add-on checks does not move");
+    assert.equal(loot.contractVersion, 2);
+    assert.equal(loot.generatedAt, 1791761400);
+    assert.equal(loot.writtenAt, 1060, "the bridge's own clock, in seconds");
+    const [barb, belt] = loot.characters[0].wishlist.items;
+    assert.equal(barb.instanceId, 36);
+    assert.deepEqual(barb.sources, [
+      { instanceId: 36, dungeon: "The Deadmines", boss: "Edwin VanCleef", kind: "creature", confidence: "confirmed" },
+      { instanceId: 47, dungeon: "Razorfen Kraul", boss: "Charlga Razorflank", kind: "reference", confidence: "candidate", npcId: 4421 },
+    ]);
+    assert.equal(belt.instanceId, undefined, "no dungeon chosen: the field is left out");
+    assert.equal(belt.sources, undefined, "no known source: the field is left out");
+  } finally {
+    context.cleanup();
+  }
+});
+
+test("contract 2 additions are optional and never cost the wishlist", () => {
+  // An older website: no contractVersion, no sources.
+  const old = normalizeLootSnapshot(lootSnapshot());
+  assert.deepEqual(old.characters[0].wishlist.items[0].sources, []);
+  assert.doesNotMatch(lootInboxSource(old), /sources = /);
+  // Malformed sources are left out one by one; the list stays.
+  const messy = withSources();
+  messy.characters[0].wishlist.items[0].instanceId = "36";
+  messy.characters[0].wishlist.items[0].sources = [null, { instanceId: 0 }, { instanceId: "36" }, { instanceId: 36, dungeon: 5, boss: "B".repeat(500), npcId: -1 },
+    ...Array.from({ length: 10 }, (_, index) => ({ instanceId: 100 + index, dungeon: `D${index}` }))];
+  const snapshot = normalizeLootSnapshot(messy);
+  const [item] = snapshot.characters[0].wishlist.items;
+  assert.equal(item.instanceId, null);
+  assert.equal(item.sources.length, LOOT_LIMITS.itemSources);
+  assert.deepEqual(item.sources[0], { instanceId: 36, dungeon: "", boss: "B".repeat(LOOT_LIMITS.label), kind: "", confidence: "", npcId: null });
+  assert.deepEqual(item.sources.slice(1).map((source) => source.instanceId), [100, 101]);
+  const loot = parseSavedVariables(lootInboxSource(snapshot), "GW\\.BridgeLoot");
+  assert.equal(loot.characters[0].wishlist.items[0].sources[0].npcId, undefined);
+  assert.equal(loot.characters[0].wishlist.items.length, 2);
+});
+
+test("an item added on the website appears in the file, and a removed one disappears", async () => {
+  const context = setup();
+  try {
+    await context.sync();
+    const fern = () => context.readLoot().characters.find((entry) => entry.name === "Fern");
+    const rook = () => context.readLoot().characters.find((entry) => entry.name === "Rook Shepard");
+    assert.deepEqual(fern().wishlist.items.map((item) => item.itemKey), ["i:5193"]);
+
+    // Added to Fern.
+    const added = lootSnapshot({ revision: 6, digest: "serverdigest00002", generatedAt: 1791761460 });
+    added.characters[1].wishlist.items.push({ itemId: 5191, itemKey: "i:5191", priority: "high", note: "", name: "Cruel Barb", qualityId: 3, source: "" });
+    context.server.loot = added;
+    assert.equal((await context.sync()).lootSync, "updated");
+    assert.deepEqual(fern().wishlist.items.map((item) => item.itemKey), ["i:5193", "i:5191"]);
+    assert.deepEqual(rook().wishlist.items.map((item) => item.itemKey), ["i:5191", "i:6468:s-1081"], "Rook's list is its own");
+
+    // Removed from Rook: gone, and Fern keeps hers.
+    const removed = structuredClone(added);
+    Object.assign(removed, { revision: 7, digest: "serverdigest00003", generatedAt: 1791761520 });
+    removed.characters[0].wishlist.items = [];
+    context.server.loot = removed;
+    assert.equal((await context.sync()).lootSync, "updated");
+    assert.equal(Object.keys(rook().wishlist.items).length, 0, "an empty list is an empty table the add-on reads as no wishes");
+    assert.deepEqual(fern().wishlist.items.map((item) => item.itemKey), ["i:5193", "i:5191"]);
+
+    // Every character's last item removed: still a well-formed file.
+    const none = structuredClone(removed);
+    Object.assign(none, { revision: 8, digest: "serverdigest00004", generatedAt: 1791761580 });
+    none.characters[1].wishlist.items = [];
+    context.server.loot = none;
+    assert.equal((await context.sync()).lootSync, "updated");
+    assert.ok(context.readLoot().characters.every((entry) => Object.keys(entry.wishlist.items).length === 0));
+  } finally {
+    context.cleanup();
+  }
+});
+
+test("the same content answered again never rewrites the file", async () => {
+  const context = setup();
+  try {
+    await context.sync();
+    const before = fs.readFileSync(context.lootPath, "utf8");
+    const mtime = fs.statSync(context.lootPath).mtimeMs;
+    // A full answer (a new server digest, e.g. a field this bridge does not
+    // carry) generated later, with the same content.
+    context.server.loot = { ...lootSnapshot({ generatedAt: 1791769999, digest: "serverdigest00009" }), futureField: { anything: true } };
+    const result = await context.sync();
+    assert.equal(result.lootSync, "unchanged");
+    assert.equal(fs.readFileSync(context.lootPath, "utf8"), before, "not even its writtenAt moves");
+    assert.equal(fs.statSync(context.lootPath).mtimeMs, mtime);
+    assert.equal(context.state().loot.generatedAt, 1791769999, "but the bridge knows the website's answer is current");
+  } finally {
+    context.cleanup();
+  }
+});
+
+test("only a wishlist change asks for a /reload; a refreshed BoE value does not", async () => {
+  const context = setup();
+  try {
+    await context.sync();
+    context.logs.length = 0;
+    const priced = lootSnapshot({ digest: "serverdigest00005", generatedAt: 1791761460 });
+    priced.boe.markets[MARKET].items[0].value = 260000;
+    context.server.loot = priced;
+    const refreshed = await context.sync();
+    assert.equal(refreshed.lootSync, "updated");
+    assert.equal(context.readLoot().boe.markets[MARKET].items[0].v, 260000);
+    assert.doesNotMatch(context.logs.join("\n"), /\/reload to apply/);
+    assert.match(context.logs.join("\n"), /wishlists unchanged/);
+
+    context.logs.length = 0;
+    const wished = structuredClone(priced);
+    Object.assign(wished, { revision: 6, digest: "serverdigest00006", generatedAt: 1791761520 });
+    wished.characters[0].wishlist.items[0].priority = "low";
+    context.server.loot = wished;
+    assert.equal((await context.sync()).lootSync, "updated");
+    assert.match(context.logs.join("\n"), /\/reload to apply in WoW/);
+  } finally {
+    context.cleanup();
+  }
+});
+
+test("Lua edge cases: lone surrogates, non-ASCII, brackets, empty tables, large numbers", async () => {
+  const text = 'Ünïcödé 名前 \u{1F525} ]] [[ ]=] \\"    ';
+  const snapshot = normalizeLootSnapshot(lootSnapshot({
+    revision: 2 ** 40,
+    characters: [
+      { id: "guildweaver-id:x", name: text, realm: "", region: "", aliases: [], marketKey: null, wishlist: { revision: 0, updatedAt: 0, items: [] } },
+      { id: "guildweaver-id:y", name: "Half \uD83D", realm: "Realm \uDE00", region: "US", aliases: ["a\uD800"],
+        wishlist: { revision: 1, updatedAt: 1, items: [{ itemId: MAX_ITEM_ID, itemKey: `i:${MAX_ITEM_ID}`, priority: "normal", note: `x\uD83D`, sources: [{ instanceId: 1, dungeon: "\uDFFF" }] }] } },
+    ],
+    boe: { floorCopper: 1, maxAgeSeconds: 60, markets: {} },
+  }));
+  const source = lootInboxSource(snapshot, { writtenAt: 1 });
+  assert.equal(Buffer.from(source, "utf8").toString("utf8"), source, "the file reads back as written");
+  assert.match(source, /aliases = \{  \}/);
+  assert.match(source, /items = \{\n {10}\} \} \},/);
+  assert.match(source, /markets = \{\n {4}\} \},/);
+  const loot = parseSavedVariables(source, "GW\\.BridgeLoot");
+  assert.equal(loot.revision, 2 ** 40);
+  assert.equal(loot.characters[0].name, text);
+  assert.equal(loot.characters[0].realm, "");
+  assert.equal(loot.characters[1].name, "Half �");
+  assert.equal(loot.characters[1].realm, "Realm �");
+  assert.deepEqual(loot.characters[1].aliases, ["a�"]);
+  assert.equal(loot.characters[1].wishlist.items[0].note, "x�");
+  assert.equal(loot.characters[1].wishlist.items[0].sources[0].dungeon, "�");
+  assert.equal(loot.characters[1].wishlist.items[0].itemId, MAX_ITEM_ID);
+
+  // Written through the bridge: the read-back check passes, so the next
+  // sync is not stuck failing on one bad character.
+  const context = setup();
+  try {
+    context.server.loot = { ...lootSnapshot(), characters: [{ ...lootSnapshot().characters[0], name: "Rook \uD83D" }] };
+    assert.equal((await context.sync()).lootSync, "updated");
+    assert.equal(context.readLoot().characters[0].name, "Rook �");
+  } finally {
+    context.cleanup();
   }
 });

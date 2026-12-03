@@ -149,15 +149,53 @@ Every `lootSyncIntervalMs` (one minute by default) the bridge asks Holdfast for 
 The loot inbox is tracked on its own, apart from the quest inbox:
 
 - Its change marker is a digest of its own content (`-- Guildweaver Bridge loot <digest>`), and its state lives under `loot` in the bridge state file. A wishlist edit reaches the addon whether or not a quest changed, and a quest change never rewrites the loot file.
-- An unchanged snapshot costs one conditional request (`If-None-Match`) and no write. The same content delivered again is not rewritten.
+- An unchanged snapshot costs one conditional request (`If-None-Match`) and no write. The same content delivered again (even with a newer `generatedAt` or fields this bridge does not carry) is not rewritten.
 - The answer is checked against the contract (schema 1) before anything is written. A malformed, oversized or unsupported answer, an answer older than the file, a server error or no network all leave the existing file exactly as it is: the addon keeps the last valid wishlist.
 - The file is written beside the old one, read back, and moved over it in one step, so there is never a missing or half-written loot inbox.
-- What is written is bounded whatever the website sends: 20 characters, 200 wishlist items each, 4 markets, 300 watchlist items each, short text. It stays well under 200 KB.
+- What is written is bounded whatever the website sends: 20 characters, 8 aliases each, 200 wishlist items each, 3 sources per item, 4 markets, 300 watchlist items each, short text. It stays well under 200 KB.
 - If the file disappears (the addon was updated) or is not the one last written, the whole snapshot is fetched and written again.
 - A website that does not have the endpoint yet answers 404; the bridge then asks again every 30 minutes instead of every minute.
 - A failure here never stops quest sync, telemetry delivery or telemetry acknowledgements.
 
 Each character in the file carries the addon's own ids for it (`aliases`), its name and realm, so the addon can tell which wishlist belongs to the character that is logged in.
+
+#### When a `/reload` is needed
+
+WoW loads addon files, this one included, only at login and `/reload`; an addon cannot read a file while the game runs, and nothing the bridge does changes that. So a wishlist edit on the website reaches a running game in two steps: the bridge writes the new file (within `lootSyncIntervalMs`, a minute by default; `gw sync wishlist` asks at once), then the player reloads or relogs. A `/reload` before the bridge wrote the file changes nothing; the addon's `/gw loot` status shows the loaded file's `revision` and `generatedAt` (`writtenAt` is in the file for an addon that shows it).
+
+The bridge only asks for a `/reload` when the wishlists changed (`Loot inbox updated ...; /reload to apply in WoW.`). A file rewritten only for refreshed BoE values or the Auction House capture switch is logged as `Loot inbox refreshed ... (wishlists unchanged)`: it is picked up at the next login, and reloading for it is optional. An unchanged answer never touches the file, so it never makes a reload worthwhile.
+
+#### File contract (`GW.BridgeLoot`, schema 1, contract 2)
+
+```lua
+-- Guildweaver Bridge loot <digest>
+local _, GW = ...
+
+GW.BridgeLoot = {
+    schemaVersion = 1, contractVersion = 2, digest = "<16 hex>", revision = 12, generatedAt = 1791761400, writtenAt = 1791761460,
+    characters = {
+        { id = "guildweaver-id:character-rook", name = "Rook Shepard", realm = "Live Realm", region = "US", marketKey = "game:us:live-realm:alliance", aliases = { "character-rook" },
+          wishlist = { revision = 5, updatedAt = 1791761000, items = {
+            { itemId = 5191, itemKey = "i:5191", priority = "high", note = "Main hand", name = "Cruel Barb", qualityId = 3, source = "The Deadmines", instanceId = 36,
+              sources = { { instanceId = 36, dungeon = "The Deadmines", boss = "Edwin VanCleef", kind = "creature", confidence = "confirmed" } } },
+            { itemId = 6468, itemKey = "i:6468:s-1081", priority = "low" },
+          } } },
+    },
+    boe = { floorCopper = 10000, maxAgeSeconds = 259200, markets = {
+        ["game:us:live-realm:alliance"] = { name = "Live Realm Alliance", items = {
+            { k = "i:6694", id = 6694, v = 250000, t = 1791760800, c = "medium" },
+        } },
+    } },
+    auctionCapture = { enabled = false },
+}
+```
+
+- `schemaVersion` is 1 and stays 1 for additions; an addon refuses any other. `contractVersion` (absent: 1) names the additions this bridge writes: 2 adds `instanceId` and `sources` on items and `writtenAt` at the top. An addon that does not know them ignores them.
+- `digest` is the bridge's digest of the content (also the first-line marker); `revision` the website's wishlist counter; `generatedAt` when the website built the first answer with this content; `writtenAt` when this bridge wrote it (Unix seconds, this computer's clock). The file is rewritten only when the digest changes, so neither time moves on its own.
+- Scoping: an entry is the logged-in character's when one of its `aliases` is the addon's own character id; else by `name` and `realm` (an empty `realm` means the website never saw one: Forever hides realm names), or by a two-word `name` in the same `region` when the game shows no realm. Each character has its own entry and list, even two of the same name on two realms. A character with no wishes has an empty `items` table.
+- Items: only items still wanted, most wanted first. Optional fields are left out rather than written empty: `note`, `name`, `qualityId`, `source` (the dungeon the player typed), `instanceId` (the dungeon the player chose), `sources` (at most 3, best evidence first: `instanceId`, `dungeon`, `boss` (may be empty), `kind` (`encounter`, `creature`, `instance` or `reference`), `confidence` (`confirmed`, `advertised`, `reported` or `candidate`), and `npcId` when known).
+- Text is a double-quoted Lua string: `\` and `"` are escaped, control characters are written as `\ddd`, and a lone UTF-16 surrogate (which has no UTF-8 form) as U+FFFD. Everything else is UTF-8 as is. Numbers are integers.
+- The bridge drops a malformed `sources` entry or `instanceId` on its own; anything else malformed rejects the whole answer and leaves the file as it is.
 
 The addon reports group rolls (`loot_roll`) and Encounter Journal loot lists (`loot_catalog_snapshot`) through the ordinary telemetry path below; the bridge forwards them unread like every other event.
 
