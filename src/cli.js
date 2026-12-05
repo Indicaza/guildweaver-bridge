@@ -38,7 +38,7 @@ import {
   packagedRuntime,
   installPackagedBridge,
 } from "./packageUpdater.js";
-import { clearCredentials, ensurePaired } from "./pairing.js";
+import { clearCredentials, ensurePaired, pairInBackground } from "./pairing.js";
 import { updateBridgeSource } from "./sourceUpdater.js";
 import { syncOnce } from "./sync.js";
 import { isWowRunning } from "./wowProcess.js";
@@ -196,7 +196,7 @@ async function main() {
     const installed = platformBackground.installBackground(config);
     const binDirectory = installCli(config);
     console.log(process.platform === "win32" ? "Guildweaver CLI registered in your user PATH. Open a new terminal to use gw." : `Guildweaver CLI installed in ${binDirectory}; add that directory to PATH to use gw.`);
-    console.log(`Guildweaver is connected as Holdfast member ${credentials.memberId || "unknown"}.`);
+    console.log(`Guildweaver is connected as member ${credentials.memberId || "unknown"}.`);
     console.log("Guildweaver addon is installed and automatic updates are enabled.");
     console.log("Background sync installed and started. It will launch automatically when you sign in.");
     console.log(`Log: ${installed.logPath}`);
@@ -299,7 +299,9 @@ async function main() {
   let runtimeConfig = null;
 
   const pairRuntime = async () => {
-    credentials = await ensurePaired(config);
+    credentials = backgroundMode
+      ? await pairInBackground(config, { announce })
+      : await ensurePaired(config);
     runtimeConfig = {
       ...config,
       deviceToken: credentials.deviceToken,
@@ -312,7 +314,7 @@ async function main() {
   }
 
   if (command === "pair") {
-    console.log(`Connected as Holdfast member ${credentials.memberId || "unknown"}.`);
+    console.log(`Connected as member ${credentials.memberId || "unknown"}.`);
     return;
   }
 
@@ -329,8 +331,9 @@ async function main() {
         throw error;
       }
 
-      console.log("Holdfast connection expired or was revoked. Reconnecting…");
+      console.log("Guildweaver connection expired or was revoked. Reconnecting…");
       if (manual) throw error;
+      if (backgroundMode) await announce("Guildweaver was disconnected", "Sign in again in the browser tab that opens to keep syncing.");
       clearCredentials(config.credentialsPath);
       await pairRuntime();
       return syncOnce(runtimeConfig, { reconcileState, domains, manual, trace, fetchImpl: backpressure.fetch });

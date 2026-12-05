@@ -123,3 +123,60 @@ test("legacy state without original credentials cannot be silently assigned to a
     assert.equal(fs.readFileSync(config.statePath, "utf8"), "legacy-state");
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("background pairing stays alive, notifies once, and opens one tab per retry window", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "guildweaver-pairing-bg-"));
+  const config = { holdfastUrl: "https://holdfast.example", credentialsPath: path.join(directory, "credentials.json") };
+  const { pairInBackground, PAIRING_RETRY_MS } = await import("../src/pairing.js");
+  let clock = 1_000_000;
+  const opened = [];
+  const sleeps = [];
+  const notices = [];
+  let attempts = 0;
+  const pair = async (_config, { openBrowserImpl }) => {
+    attempts += 1;
+    openBrowserImpl(`https://holdfast.example/connect?try=${attempts}`);
+    if (attempts < 3) throw new Error("Guildweaver pairing expired before it was finished.");
+    return { deviceToken: "gwd_ok" };
+  };
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const credentials = await pairInBackground(config, {
+      pair,
+      announce: async (title) => notices.push(title),
+      log: () => {},
+      now: () => clock,
+      sleepImpl: async (ms) => { sleeps.push(ms); clock += ms; },
+      openBrowserImpl: (url) => opened.push({ url, at: clock }),
+    });
+    assert.equal(credentials.deviceToken, "gwd_ok");
+    assert.equal(opened.length, 3);
+    for (let i = 1; i < opened.length; i += 1) assert.ok(opened[i].at - opened[i - 1].at >= PAIRING_RETRY_MS);
+    assert.deepEqual(notices, ["Finish connecting Guildweaver"]);
+    assert.equal(fs.existsSync(`${config.credentialsPath}.pairing-opened`), false);
+  } finally {
+    console.error = errors;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("background pairing after a restart waits out the window before opening another tab", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "guildweaver-pairing-bg-"));
+  const config = { holdfastUrl: "https://holdfast.example", credentialsPath: path.join(directory, "credentials.json") };
+  const { pairInBackground, PAIRING_RETRY_MS } = await import("../src/pairing.js");
+  const clock = 5_000_000;
+  fs.writeFileSync(`${config.credentialsPath}.pairing-opened`, String(clock - 60_000));
+  const sleeps = [];
+  try {
+    await pairInBackground(config, {
+      pair: async () => ({ deviceToken: "gwd_ok" }),
+      log: () => {},
+      now: () => clock,
+      sleepImpl: async (ms) => { sleeps.push(ms); },
+    });
+    assert.deepEqual(sleeps, [PAIRING_RETRY_MS - 60_000]);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
