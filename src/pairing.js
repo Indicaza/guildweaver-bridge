@@ -157,11 +157,11 @@ export async function ensurePaired(
 
   if (!startResponse.ok || !start?.deviceCode || !start?.verificationUri) {
     throw new Error(
-      `Unable to start Holdfast pairing: ${start?.error || `HTTP ${startResponse.status}`}`,
+      `Unable to start Guildweaver pairing: ${start?.error || `HTTP ${startResponse.status}`}`,
     );
   }
 
-  log("Guildweaver needs to connect to Holdfast once.");
+  log("Guildweaver needs to connect to your account once.");
   log(`Opening ${start.verificationUri}`);
   log(`Pairing code: ${start.userCode}`);
 
@@ -195,7 +195,7 @@ export async function ensurePaired(
 
       verifyOwner(config, credentials);
       writeJsonAtomic(config.credentialsPath, credentials);
-      log("Guildweaver connected to Holdfast.");
+      log("Guildweaver is connected.");
       return credentials;
     }
 
@@ -205,7 +205,7 @@ export async function ensurePaired(
     }
 
     if (response.status === 410) {
-      throw new Error("Holdfast pairing expired. Run Guildweaver Bridge again to retry.");
+      throw new Error("Guildweaver pairing expired before it was finished.");
     }
 
     throw new Error(
@@ -213,5 +213,73 @@ export async function ensurePaired(
     );
   }
 
-  throw new Error("Holdfast pairing timed out. Run Guildweaver Bridge again to retry.");
+  throw new Error("Guildweaver pairing timed out before it was finished.");
+}
+
+// Background pairing. A login agent restarts a bridge that exits, so a
+// pairing that is never finished must not exit: each restart would open
+// another browser tab. Instead the bridge stays alive, tells the player once,
+// and offers a fresh pairing at most once per retry window. The last time a
+// tab was opened is kept on disk so a restart inside the window waits too.
+export const PAIRING_RETRY_MS = 30 * 60 * 1000;
+
+function pairingMarkerPath(config) {
+  return `${config.credentialsPath}.pairing-opened`;
+}
+
+function readPairingOpenedAt(config) {
+  try {
+    const at = Number(fs.readFileSync(pairingMarkerPath(config), "utf8"));
+    return Number.isFinite(at) ? at : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writePairingOpenedAt(config, at) {
+  try { fs.writeFileSync(pairingMarkerPath(config), String(at)); } catch {}
+}
+
+export async function pairInBackground(
+  config,
+  {
+    pair = ensurePaired,
+    announce = async () => {},
+    log = console.log,
+    sleepImpl = sleep,
+    now = Date.now,
+    retryMs = PAIRING_RETRY_MS,
+    openBrowserImpl = openBrowser,
+  } = {},
+) {
+  let lastMessage = null;
+  for (;;) {
+    if (!readCredentials(config.credentialsPath)?.deviceToken) {
+      const wait = readPairingOpenedAt(config) + retryMs - now();
+      if (wait > 0) {
+        log(`Waiting ${Math.ceil(wait / 60000)} min before offering a new pairing code.`);
+        await sleepImpl(wait);
+      }
+    }
+    try {
+      const credentials = await pair(config, {
+        log,
+        openBrowserImpl: (url) => {
+          writePairingOpenedAt(config, now());
+          openBrowserImpl(url);
+        },
+      });
+      try { fs.rmSync(pairingMarkerPath(config), { force: true }); } catch {}
+      return credentials;
+    } catch (error) {
+      const message = error?.message || String(error);
+      console.error(`Guildweaver Bridge: ${message}`);
+      if (message !== lastMessage) {
+        lastMessage = message;
+        await announce("Finish connecting Guildweaver", "Open the Guildweaver dashboard to connect this computer.");
+      }
+      log(`Trying again in ${Math.round(retryMs / 60000)} min.`);
+      await sleepImpl(retryMs);
+    }
+  }
 }
