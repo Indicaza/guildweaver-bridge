@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArchiveConfig } from "./archive/settings.js";
+import { parseSimConfig } from "./sim/settings.js";
 import { guardDataRoot } from "./dataRootGuard.js";
 import { parseCombatConfig } from "./combat/settings.js";
 
@@ -106,6 +107,8 @@ export function loadConfig(configPath = "guildweaver-bridge.json") {
     archive: parseArchiveConfig(parsed.archive ?? {}, dataDirectory),
     // Combat log ingestion (src/combat/, COMBAT_LOGS.md). On by default.
     combat: parseCombatConfig(parsed.combat ?? {}, dataDirectory),
+    // Local combat simulation (src/sim/). Inert until `gw sim install`.
+    sim: parseSimConfig(parsed.sim ?? {}, dataDirectory),
   };
 
   if (!config.holdfastUrl) {
