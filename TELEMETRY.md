@@ -93,6 +93,10 @@ When `telemetryEndpoint` is absent, records remain deferred and unacknowledged. 
 
 `fixtures/savedvariables/schema4.lua` is the matching bridge/parser fixture for snapshot transport.
 
+## Combat encounter batches
+
+`combat_encounter_batch` (contract C1) is the one event type the bridge builds itself rather than forwarding from SavedVariables: summaries derived from WoW's native combat log files. It uses this transport unchanged (same headers, `Idempotency-Key`, receipts and backpressure), streamKey `combat:<characterId>:<batchId>`, `kind: event`, revision 1. HTTP 423 `combat_ingestion_paused` is retried after `Retry-After`, never parked as a rejection. See [COMBAT_LOGS.md](COMBAT_LOGS.md).
+
 ## Privacy exclusions
 
 The collector does not intentionally collect:
