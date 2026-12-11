@@ -7,6 +7,7 @@ export const COMMANDS = [
   ["status", "Show local bridge and pairing health"],
   ["pair", "Connect this computer"],
   ["archive", "Archive replica status, sync, import and manual exports"],
+  ["combat status|list|show|reparse", "Combat log reading, stored encounters and uploads"],
   ["logs", "View recent bridge logs"],
   ["dev on|off", "Enable or disable detailed upload tracing"],
   ["dev trace ID", "Find correlated local upload events"],

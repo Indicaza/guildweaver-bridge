@@ -41,6 +41,7 @@ import {
 import { clearCredentials, ensurePaired, pairInBackground } from "./pairing.js";
 import { updateBridgeSource } from "./sourceUpdater.js";
 import { syncOnce } from "./sync.js";
+import { reparseLogFile, runCombatPass } from "./combat/index.js";
 import { isWowRunning } from "./wowProcess.js";
 
 const WOW_PROCESS_POLL_INTERVAL_MS = 5000;
@@ -340,6 +341,21 @@ async function main() {
     }
   };
 
+  // Combat log pass: after the SavedVariables sync, bounded (bytes, time,
+  // one upload batch), due every combat.pollIntervalMs, never throwing.
+  const runCombat = async ({ manual = false, domains = [], previous = null } = {}) => {
+    try {
+      return await runCombatPass(runtimeConfig, {
+        fetchImpl: backpressure.fetch, manual, domains, force: command === "once",
+        upload: manual || (!previous?.transientUploadFailure && backpressure.remainingMs() === 0),
+      });
+    } catch (error) {
+      if (String(error?.message || "").includes("invalid_device_token")) throw error;
+      console.error(`Combat log: ${error.message}`);
+      return { status: "failed" };
+    }
+  };
+
   let syncInFlight = false;
   let reconcileRequested = true;
   let lastStateReconcileAt = 0;
@@ -357,6 +373,7 @@ async function main() {
     try {
       const result = await syncWithRepair({ reconcileState: shouldReconcile });
       if (shouldReconcile) lastStateReconcileAt = Date.now();
+      await runCombat({ previous: result });
       if (result.transientUploadFailure || result.questSyncFailed || result.lootSync === "failed") {
         consecutiveFailures += 1;
         retryAt = Date.now() + Math.max(backpressure.remainingMs(), Math.min(60_000, 2_000 * 2 ** Math.min(consecutiveFailures - 1, 5)) + Math.floor(Math.random() * 2000));
@@ -509,9 +526,14 @@ async function main() {
         if (operation === "sync") {
           normalizeDomains(args);
           const result = await syncWithRepair({ domains: args, manual: true });
+          result.combat = await runCombat({ manual: true, domains: args });
           result.retryAfterSeconds = Math.ceil(backpressure.remainingMs() / 1000);
           console.log("Manual synchronization complete: " + JSON.stringify(result));
           return result;
+        }
+        if (operation === "combat") {
+          if (args.length !== 2 || args[0] !== "reparse") throw new Error("Use combat reparse FILE");
+          return reparseLogFile(config, args[1], { log: (message) => console.log(message) });
         }
         if (operation === "update") {
           if (args.length !== 1 || !["all", "addon", "bridge"].includes(args[0])) throw new Error("Choose addon, bridge or all");
