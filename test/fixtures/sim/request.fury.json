@@ -1,0 +1,279 @@
+{
+  "schema": "gw.sim.request/1",
+  "jobId": "sim-01JFURY0000000000000000000",
+  "engine": {
+    "id": "wowsims-forever"
+  },
+  "character": {
+    "classId": 1,
+    "class": "WARRIOR",
+    "raceId": 2,
+    "level": 60,
+    "spec": "fury",
+    "equipment": [
+      {
+        "slotId": 1,
+        "itemId": 12640,
+        "enchantId": 2543,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 2,
+        "itemId": 15411,
+        "enchantId": 856,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 3,
+        "itemId": 22241,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 15,
+        "itemId": 272414,
+        "enchantId": 7667,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 5,
+        "itemId": 252484,
+        "enchantId": 1891,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 9,
+        "itemId": 12936,
+        "enchantId": 1885,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 10,
+        "itemId": 15063,
+        "enchantId": 8207,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 6,
+        "itemId": 272403,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 7,
+        "itemId": 15062,
+        "enchantId": 2543,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 8,
+        "itemId": 287033,
+        "enchantId": 1887,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 11,
+        "itemId": 272408,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 12,
+        "itemId": 19325,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 13,
+        "itemId": 22321,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 14,
+        "itemId": 13965,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 16,
+        "itemId": 22384,
+        "enchantId": 1900,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 17,
+        "itemId": 871,
+        "enchantId": 1900,
+        "randomSuffixId": 0
+      },
+      {
+        "slotId": 18,
+        "itemId": 19107,
+        "enchantId": 0,
+        "randomSuffixId": 0
+      }
+    ],
+    "talents": {
+      "trees": [
+        {
+          "index": 0,
+          "ranks": [
+            {
+              "row": 0,
+              "col": 0,
+              "rank": 3,
+              "spellId": 12282
+            },
+            {
+              "row": 0,
+              "col": 2,
+              "rank": 3,
+              "spellId": 12286
+            },
+            {
+              "row": 1,
+              "col": 1,
+              "rank": 3,
+              "spellId": 12295
+            },
+            {
+              "row": 1,
+              "col": 3,
+              "rank": 2,
+              "spellId": 12290
+            },
+            {
+              "row": 2,
+              "col": 1,
+              "rank": 1,
+              "spellId": 12296
+            },
+            {
+              "row": 2,
+              "col": 2,
+              "rank": 3,
+              "spellId": 12834
+            },
+            {
+              "row": 3,
+              "col": 2,
+              "rank": 2,
+              "spellId": 16493
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "ranks": [
+            {
+              "row": 0,
+              "col": 2,
+              "rank": 5,
+              "spellId": 12320
+            },
+            {
+              "row": 1,
+              "col": 2,
+              "rank": 5,
+              "spellId": 12322
+            },
+            {
+              "row": 2,
+              "col": 0,
+              "rank": 3,
+              "spellId": 1323963
+            },
+            {
+              "row": 2,
+              "col": 3,
+              "rank": 4,
+              "spellId": 12317
+            },
+            {
+              "row": 3,
+              "col": 0,
+              "rank": 5,
+              "spellId": 23584
+            },
+            {
+              "row": 3,
+              "col": 1,
+              "rank": 1,
+              "spellId": 1329555
+            },
+            {
+              "row": 3,
+              "col": 3,
+              "rank": 2,
+              "spellId": 20502
+            },
+            {
+              "row": 4,
+              "col": 0,
+              "rank": 2,
+              "spellId": 20500
+            },
+            {
+              "row": 4,
+              "col": 1,
+              "rank": 1,
+              "spellId": 12328
+            },
+            {
+              "row": 5,
+              "col": 0,
+              "rank": 2,
+              "spellId": 1310315
+            },
+            {
+              "row": 5,
+              "col": 2,
+              "rank": 3,
+              "spellId": 12319
+            },
+            {
+              "row": 6,
+              "col": 1,
+              "rank": 1,
+              "spellId": 23881
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "ranks": []
+        }
+      ]
+    },
+    "source": {
+      "snapshotAt": "2026-12-10T20:00:00.000Z",
+      "gameBuild": "1.60.1.71139"
+    }
+  },
+  "variant": {
+    "label": "current",
+    "changes": []
+  },
+  "rotation": {
+    "preset": "default"
+  },
+  "encounter": {
+    "preset": "single_target",
+    "durationMs": 180000,
+    "durationVariationMs": 5000,
+    "executePct": 20
+  },
+  "buffs": {
+    "preset": "raid"
+  },
+  "metrics": [
+    "dps",
+    "threat"
+  ],
+  "options": {
+    "iterations": 2000,
+    "seed": 42,
+    "timeoutMs": 60000
+  }
+}
