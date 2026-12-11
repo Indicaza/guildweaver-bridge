@@ -42,6 +42,7 @@ import { clearCredentials, ensurePaired, pairInBackground } from "./pairing.js";
 import { updateBridgeSource } from "./sourceUpdater.js";
 import { syncOnce } from "./sync.js";
 import { reparseLogFile, runCombatPass } from "./combat/index.js";
+import { runSimCommand, startSimService } from "./sim/commands.js";
 import { isWowRunning } from "./wowProcess.js";
 
 const WOW_PROCESS_POLL_INTERVAL_MS = 5000;
@@ -80,6 +81,7 @@ Usage:
   node src/cli.js background-status [--config path]
   node src/cli.js archive status [--config path]
   node src/cli.js archive pull --dataset DATASET --market KEY --out FILE.json.gz [--cursor CURSOR]
+  node src/cli.js sim [status|install|remove] [--config path]
 
 Commands:
   once                 Update Guildweaver, pair if needed, then sync once.
@@ -90,6 +92,7 @@ Commands:
   background-status    Show whether the background bridge is installed/running.
   archive status       Inspect this computer’s archive authorization and available markets.
   archive pull         Explicitly download one verified batch; never automatic.
+  sim                  Local combat simulation engine (opt-in install); see SIMULATION.md.
 
 A config file is optional. Standard WoW installs and Holdfast production are discovered automatically.
 `);
@@ -136,6 +139,7 @@ async function main() {
     "uninstall-background",
     "background-status",
     "archive",
+    "sim",
   ]);
 
   if (!commands.has(command)) {
@@ -149,6 +153,11 @@ async function main() {
 
   if (command === "archive") {
     await runArchiveCommand(config, args.slice(1));
+    return;
+  }
+
+  if (command === "sim") {
+    await runSimCommand(config, args.slice(1).filter((arg, index, all) => arg !== "--config" && all[index - 1] !== "--config"));
     return;
   }
 
@@ -449,9 +458,14 @@ async function main() {
     const archiveReplication = createReplicationService({ config, log: (message) => console.log(message) });
     try { if (archiveReplication.start()) console.log("Archive replication enabled; syncing in the background."); }
     catch (error) { console.error("Archive replication unavailable: " + error.message); }
+    // Local simulation jobs (src/sim/): own timer, inert until `gw sim install`.
+    let simService = null;
+    try { simService = startSimService(config, { getRuntimeConfig: () => runtimeConfig, fetchImpl: backpressure.fetch, backpressureRemainingMs: backpressure.remainingMs, isWowRunning, log: (message) => console.log(message) }); }
+    catch (error) { console.error("Simulation jobs unavailable: " + error.message); }
 
     const clearWatchTimers = () => {
       void archiveReplication.stop();
+      void simService?.stop();
       clearInterval(syncTimer);
       clearInterval(addonUpdateTimer);
       if (bridgeUpdateTimer) clearInterval(bridgeUpdateTimer);

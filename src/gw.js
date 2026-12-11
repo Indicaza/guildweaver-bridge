@@ -7,6 +7,7 @@ import { readCredentials, openBrowser } from "./pairing.js";
 import { lockedInstanceStatus } from "./instanceLock.js";
 import { packagedRuntime } from "./packageUpdater.js";
 import { runArchiveCommand } from "./archive.js";
+import { runSimCommand } from "./sim/commands.js";
 import { COMMANDS } from "./cli/registry.js";
 import { heading, rows, gold, muted, green, warn, red, loading } from "./cli/output.js";
 import { showLogs, debugEnabled, setDebug } from "./cli/logs.js";
@@ -144,6 +145,10 @@ async function main() {
       renderer.finish();
       process.removeListener("SIGINT", interrupt);
     }
+    return;
+  }
+  if (command === "sim") {
+    await runSimCommand(config, rest, { json });
     return;
   }
   if (command === "dev" && ["on", "off", "status"].includes(rest[0]) && rest.length === 1) {
