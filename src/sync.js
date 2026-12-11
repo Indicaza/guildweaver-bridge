@@ -19,7 +19,7 @@ import {
   telemetryTransportBody,
 } from "./telemetry.js";
 
-const GAME_RELEASE = "forever-live";
+export const GAME_RELEASE = "forever-live";
 
 function emptyState() {
   return {
@@ -77,15 +77,28 @@ function fileSignature(stat) {
 // 4xx means the server will refuse this exact content again. 401 is a device
 // credential problem, 408 and 429 are retry-later signals; everything else
 // waits for the addon to produce different content.
-function isPermanentRejection(status) {
+export function isPermanentRejection(status) {
   return status >= 400 && status < 500 && ![401, 408, 429].includes(status);
 }
 
-class TelemetryRejectedError extends Error {
-  constructor(status, detail) {
+// Storage-controller pauses, by the event type each pauses. A combat pause
+// (HTTP 423, Retry-After) is retried later and never parked as a rejection;
+// a 423 auction pause keeps its existing hold-until-reconcile behaviour.
+export const INGESTION_PAUSES = Object.freeze({
+  auction_ingestion_paused: "auction_scan",
+  combat_ingestion_paused: "combat_encounter_batch",
+});
+
+export function isIngestionPause(error, eventType) {
+  return error instanceof TelemetryRejectedError && INGESTION_PAUSES[error.detail] === eventType;
+}
+
+export class TelemetryRejectedError extends Error {
+  constructor(status, detail, retryAfterSeconds = null) {
     super(`Telemetry ingestion rejected record: ${detail}`);
     this.status = status;
     this.detail = detail;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -197,7 +210,7 @@ function isReceiptFor(receipt, record) {
   );
 }
 
-async function postTelemetry(config, record, fetchImpl) {
+export async function postTelemetry(config, record, fetchImpl) {
   if (!config.telemetryEndpoint) {
     return null;
   }
@@ -221,7 +234,8 @@ async function postTelemetry(config, record, fetchImpl) {
 
   if (!response.ok) {
     const detail = httpErrorDetail(response.status, body, rawBody);
-    throw new TelemetryRejectedError(response.status, detail);
+    const retryAfter = Number(response.headers?.get?.("Retry-After"));
+    throw new TelemetryRejectedError(response.status, detail, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
   }
 
   if (!isReceiptFor(body, record)) {
@@ -499,7 +513,7 @@ export async function syncOnce(
           if (isInvalidDeviceToken(error)) throw error;
           telemetryFailed += 1;
 
-          if (error instanceof TelemetryRejectedError && isPermanentRejection(error.status)) {
+          if (error instanceof TelemetryRejectedError && isPermanentRejection(error.status) && !isIngestionPause(error, "combat_encounter_batch")) {
             telemetryRejected += 1;
             if (!rejection) {
               log(
@@ -519,10 +533,7 @@ export async function syncOnce(
           }
 
           fileOutstanding = true;
-          const isAuctionPauseResponse =
-            error instanceof TelemetryRejectedError &&
-            error.detail === "auction_ingestion_paused" &&
-            isAuctionScan(record);
+          const isAuctionPauseResponse = isIngestionPause(error, "auction_scan") && isAuctionScan(record);
           if (isAuctionPauseResponse) {
             pausedAuctionUntil = now() + AUCTION_PAUSE_MS;
             if (auctionPausedUntil.size >= MAX_PAUSED_ENDPOINTS) auctionPausedUntil.clear();

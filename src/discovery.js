@@ -219,3 +219,28 @@ export function findSavedVariablesFiles(config) {
 
   return files;
 }
+
+// `_forever_` roots whose Logs folder holds the client's combat logs. Other
+// flavors' folders are never read: a configured path is mapped to the live
+// Forever root the same way as for SavedVariables.
+export function findForeverRoots(config) {
+  try {
+    if (config.wowRoot) return [livePath(config.wowRoot)];
+    if (config.savedVariablesPath) {
+      const resolved = path.resolve(config.savedVariablesPath);
+      const parts = resolved.split(path.sep);
+      const index = parts.findIndex((part) => /^_(classic(?:_[a-z]+)*|anniversary|retail|ptr|beta|forever)_$/i.test(part));
+      if (index >= 0) return [livePath(parts.slice(0, index + 1).join(path.sep))];
+      // <root>/WTF/Account/<account>/SavedVariables/Guildweaver.lua
+      return [path.resolve(resolved, "..", "..", "..", "..", "..")];
+    }
+  } catch {
+    return [];
+  }
+  return findWowRoots();
+}
+
+export function findCombatLogDirectories(config, logsDirectory = null) {
+  if (logsDirectory) return fs.existsSync(logsDirectory) ? [logsDirectory] : [];
+  return [...new Set(findForeverRoots(config).map((root) => path.join(root, "Logs")))].filter((directory) => fs.existsSync(directory));
+}
