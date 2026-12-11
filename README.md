@@ -369,6 +369,10 @@ The bridge carries `mob_loot` event revisions and `game_item_definition` state r
 A base game definition is separate from an equipped/bag item definition. Public filtering happens at the website's dedicated fact projection; the bridge never makes character uploads public. SavedVariables remains schema 4, and no endpoint configuration change is required. Searching the catalog inside the addon is a later downstream-cache feature; the addon does not make HTTP requests.
 
 
+## Local combat simulation (opt-in)
+
+Combat Lab simulations run on this computer, never on the website, with the pinned [wowsims/forever](https://github.com/wowsims/forever) engine (MIT). Nothing is downloaded until you run `gw sim install`. That command downloads the v1.0.38 `wowsimcli` binary and checks its SHA-256 before extracting it. Only level 60 Warriors are supported. See [SIMULATION.md](SIMULATION.md) for what runs, the limits, the `sim` config keys and attribution. Simulation by wowsims.
+
 ## Manual archive commands (site administrators)
 
 Archive access is disabled for every device by default. Pair the intended computer normally, then enable that specific device under Archive devices in the website Sync Console (/admin/guildweaver). Enabling access does not start a job or transfer any data.
