@@ -326,6 +326,7 @@ Important files/directories include:
 - `bridge-state.json` — synchronization acknowledgements
 - `bridge.lock` — single-instance guard
 - `bridge.log` — background diagnostics
+- `combat/` — combat log read positions and stored encounters (see [COMBAT_LOGS.md](COMBAT_LOGS.md))
 - Windows: `background.vbs`
 - macOS: `background.sh` plus `~/Library/LaunchAgents/com.guildweaver.bridge.plist`
 - Linux: `background.sh` plus `$XDG_CONFIG_HOME/autostart/guildweaver-bridge.desktop` (or `~/.config/autostart/guildweaver-bridge.desktop`)
@@ -342,6 +343,10 @@ Character and quest bridge APIs derive the member from that device credential. T
 Addon and packaged Bridge updates are accepted only after the downloaded artifact matches its published SHA-256 checksum and the staged release metadata matches the expected commit.
 
 Developer self-update is restricted to clean `main` checkouts and fast-forward-only updates from `origin/main`.
+
+## Combat logs
+
+The bridge reads WoW's own combat log files (`_forever_/Logs/WoWCombatLog-*.txt`, written after `/combatlog`), keeps encounters locally and uploads compact summaries. Other players are never identified, raw logs never leave the computer, and WoW's log files are never deleted unless you opt in. `gw combat status|list|show|reparse` inspects it; `combat.*` settings configure it. Details: [COMBAT_LOGS.md](COMBAT_LOGS.md).
 
 ## Farming session transport
 

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArchiveConfig } from "./archive/settings.js";
 import { guardDataRoot } from "./dataRootGuard.js";
+import { parseCombatConfig } from "./combat/settings.js";
 
 const DEFAULT_HOLDFAST_URL = "https://holdfast-tddi.onrender.com";
 const UPDATE_CHANNELS = new Set(["edge", "beta", "stable"]);
@@ -103,6 +104,8 @@ export function loadConfig(configPath = "guildweaver-bridge.json") {
     configPath: fs.existsSync(resolved) ? resolved : null,
     // Edge archive replication (src/archive/). Off unless explicitly enabled.
     archive: parseArchiveConfig(parsed.archive ?? {}, dataDirectory),
+    // Combat log ingestion (src/combat/, COMBAT_LOGS.md). On by default.
+    combat: parseCombatConfig(parsed.combat ?? {}, dataDirectory),
   };
 
   if (!config.holdfastUrl) {
