@@ -6,6 +6,8 @@ const EVENT_TYPES_BY_DOMAIN = {
   gathering: ["gathering_loot", "farming_session"],
   loot: ["mob_loot", "loot_roll", "game_item_definition", "loot_catalog_snapshot"],
   quests: ["quest_state"],
+  // Encounter summaries the bridge derives from WoW's combat log files.
+  combat: ["combat_encounter_batch"],
   wishlist: [],
 };
 

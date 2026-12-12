@@ -1,0 +1,628 @@
+{
+ "raidMetrics": {
+  "dps": {
+   "avg": 1234.56,
+   "stdev": 88.4,
+   "max": 1510.9,
+   "maxSeed": "1234",
+   "min": 980.1,
+   "minSeed": "99",
+   "hist": {},
+   "allValues": [],
+   "aggregatorData": {
+    "n": 2000,
+    "sumSq": 0
+   }
+  },
+  "hps": {
+   "avg": 0,
+   "stdev": 0,
+   "max": 0,
+   "maxSeed": "1234",
+   "min": 0,
+   "minSeed": "99",
+   "hist": {},
+   "allValues": [],
+   "aggregatorData": {
+    "n": 2000,
+    "sumSq": 0
+   }
+  },
+  "parties": [
+   {
+    "dps": {
+     "avg": 1234.56,
+     "stdev": 88.4,
+     "max": 1510.9,
+     "maxSeed": "1234",
+     "min": 980.1,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "hps": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "players": [
+     {
+      "name": "Guildweaver",
+      "unitIndex": 0,
+      "dps": {
+       "avg": 1234.56,
+       "stdev": 88.4,
+       "max": 1510.9,
+       "maxSeed": "1234",
+       "min": 980.1,
+       "minSeed": "99",
+       "hist": {},
+       "allValues": [],
+       "aggregatorData": {
+        "n": 2000,
+        "sumSq": 0
+       }
+      },
+      "threat": {
+       "avg": 1602.2,
+       "stdev": 120.5,
+       "max": 2003.4,
+       "maxSeed": "1234",
+       "min": 1201.3,
+       "minSeed": "99",
+       "hist": {},
+       "allValues": [],
+       "aggregatorData": {
+        "n": 2000,
+        "sumSq": 0
+       }
+      },
+      "dtps": {
+       "avg": 0,
+       "stdev": 0,
+       "max": 0,
+       "maxSeed": "1234",
+       "min": 0,
+       "minSeed": "99",
+       "hist": {},
+       "allValues": [],
+       "aggregatorData": {
+        "n": 2000,
+        "sumSq": 0
+       }
+      },
+      "tmi": {
+       "avg": 0,
+       "stdev": 0,
+       "max": 0,
+       "maxSeed": "1234",
+       "min": 0,
+       "minSeed": "99",
+       "hist": {},
+       "allValues": [],
+       "aggregatorData": {
+        "n": 2000,
+        "sumSq": 0
+       }
+      },
+      "hps": {
+       "avg": 0,
+       "stdev": 0,
+       "max": 0,
+       "maxSeed": "1234",
+       "min": 0,
+       "minSeed": "99",
+       "hist": {},
+       "allValues": [],
+       "aggregatorData": {
+        "n": 2000,
+        "sumSq": 0
+       }
+      },
+      "tto": {
+       "avg": 0,
+       "stdev": 0,
+       "max": 0,
+       "maxSeed": "1234",
+       "min": 0,
+       "minSeed": "99",
+       "hist": {},
+       "allValues": [],
+       "aggregatorData": {
+        "n": 2000,
+        "sumSq": 0
+       }
+      },
+      "secondsOomAvg": 0,
+      "chanceOfDeath": 0,
+      "actions": [
+       {
+        "id": {
+         "otherId": "OtherActionAttack",
+         "tag": 1,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 300000,
+          "hits": 300000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 180000000,
+          "critDamage": 0,
+          "threat": 234000000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "otherId": "OtherActionAttack",
+         "tag": 2,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 200000,
+          "hits": 200000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 60000000,
+          "critDamage": 0,
+          "threat": 78000000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 23881,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 60000,
+          "hits": 60000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 90000000,
+          "critDamage": 0,
+          "threat": 117000000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 1680,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 50000,
+          "hits": 50000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 50000000,
+          "critDamage": 0,
+          "threat": 65000000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 20662,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 20000,
+          "hits": 20000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 40000000,
+          "critDamage": 0,
+          "threat": 52000000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 11567,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 40000,
+          "hits": 40000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 30000000,
+          "critDamage": 0,
+          "threat": 39000000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 12721,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 10000,
+          "hits": 10000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 12000000,
+          "critDamage": 0,
+          "threat": 15600000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "itemId": 13965,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 0,
+          "hits": 0,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 0,
+          "critDamage": 0,
+          "threat": 0,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 18499,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 12000,
+          "hits": 12000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 0,
+          "critDamage": 0,
+          "threat": 0,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       },
+       {
+        "id": {
+         "spellId": 7373,
+         "tag": 0,
+         "rank": 0
+        },
+        "isMelee": true,
+        "targets": [
+         {
+          "unitIndex": 0,
+          "casts": 2000,
+          "hits": 2000,
+          "resistedHits": 0,
+          "crits": 0,
+          "misses": 0,
+          "dodges": 0,
+          "parries": 0,
+          "blocks": 0,
+          "glances": 0,
+          "damage": 500000,
+          "critDamage": 0,
+          "threat": 650000,
+          "healing": 0,
+          "castTimeMs": 0,
+          "ranges": {},
+          "customMetrics": [],
+          "manualCasts": 0
+         }
+        ],
+        "spellSchool": 0,
+        "isPassive": false,
+        "sourceId": null
+       }
+      ],
+      "auras": [],
+      "resources": [],
+      "pets": [],
+      "summonItemId": 0
+     }
+    ]
+   },
+   {
+    "dps": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "hps": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "players": []
+   }
+  ]
+ },
+ "encounterMetrics": {
+  "targets": [
+   {
+    "name": "Raid Target",
+    "unitIndex": 0,
+    "dps": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "threat": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "dtps": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "tmi": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "hps": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "tto": {
+     "avg": 0,
+     "stdev": 0,
+     "max": 0,
+     "maxSeed": "1234",
+     "min": 0,
+     "minSeed": "99",
+     "hist": {},
+     "allValues": [],
+     "aggregatorData": {
+      "n": 2000,
+      "sumSq": 0
+     }
+    },
+    "secondsOomAvg": 0,
+    "chanceOfDeath": 0,
+    "actions": [],
+    "auras": [],
+    "resources": [],
+    "pets": [],
+    "summonItemId": 0
+   }
+  ]
+ },
+ "logs": "",
+ "firstIterationDuration": 180.2,
+ "avgIterationDuration": 180,
+ "error": null,
+ "iterationsDone": 2000,
+ "errorPct": 0
+}

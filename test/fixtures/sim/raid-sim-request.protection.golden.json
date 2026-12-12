@@ -1,0 +1,208 @@
+{
+  "requestId": "sim-01JPROT0000000000000000000",
+  "raid": {
+    "parties": [
+      {
+        "players": [
+          {
+            "apiVersion": 4,
+            "name": "Guildweaver",
+            "race": "RaceDwarf",
+            "class": "ClassWarrior",
+            "equipment": {
+              "items": [
+                {
+                  "id": 12640,
+                  "enchant": 1503
+                },
+                {
+                  "id": 275736,
+                  "enchant": 904
+                },
+                {
+                  "id": 226867
+                },
+                {
+                  "id": 272415,
+                  "enchant": 7667
+                },
+                {
+                  "id": 226862,
+                  "enchant": 1892
+                },
+                {
+                  "id": 226865,
+                  "enchant": 1886
+                },
+                {
+                  "id": 226870,
+                  "enchant": 8207
+                },
+                {
+                  "id": 272403
+                },
+                {
+                  "id": 13498,
+                  "enchant": 1503
+                },
+                {
+                  "id": 287033,
+                  "enchant": 929
+                },
+                {
+                  "id": 272408
+                },
+                {
+                  "id": 19325
+                },
+                {
+                  "id": 272437
+                },
+                {
+                  "id": 18466
+                },
+                {
+                  "id": 11684,
+                  "enchant": 1900
+                },
+                {
+                  "id": 19321,
+                  "enchant": 1886
+                },
+                {
+                  "id": 18323
+                }
+              ]
+            },
+            "consumables": {},
+            "buffs": {
+              "greaterBlessingOfKings": true,
+              "greaterBlessingOfMight": 1
+            },
+            "protectionWarrior": {
+              "options": {
+                "classOptions": {
+                  "defaultStance": "WarriorStanceDefensive",
+                  "startingRage": 0,
+                  "stanceSnapshot": true,
+                  "hasBsT2": false,
+                  "useBattleShout": true,
+                  "queueDelay": 250
+                }
+              }
+            },
+            "talentsString": "05-05050005-150531120300001351",
+            "rotation": {
+              "$apl": "protection"
+            },
+            "reactionTimeMs": 150,
+            "reactionTimeMaxMs": 350,
+            "inFrontOfTarget": true,
+            "distanceFromTarget": 0,
+            "healingModel": {
+              "hps": 985,
+              "cadenceSeconds": 0.3,
+              "cadenceVariation": 0.64,
+              "absorbFrac": 0.015,
+              "burstWindow": 6,
+              "inspirationUptime": 0.25
+            }
+          }
+        ],
+        "buffs": {}
+      }
+    ],
+    "numActiveParties": 1,
+    "buffs": {
+      "powerWordFortitude": true,
+      "markOfTheWild": true,
+      "strengthOfEarthTotem": 1,
+      "windfuryTotem": true,
+      "graceOfAirTotem": 1,
+      "leaderOfThePack": true,
+      "shadowProtection": true
+    },
+    "debuffs": {
+      "curseOfRecklessness": true,
+      "faerieFire": true,
+      "exposeArmor": true,
+      "insectSwarm": true,
+      "curseOfWeakness": true,
+      "vindication": true
+    },
+    "tanks": [
+      {
+        "type": "Player",
+        "index": 0
+      }
+    ]
+  },
+  "encounter": {
+    "apiVersion": 4,
+    "duration": 180,
+    "durationVariation": 5,
+    "executeProportion20": 0.2,
+    "executeProportion35": 0.35,
+    "targets": [
+      {
+        "id": 31146,
+        "name": "Raid Target",
+        "level": 63,
+        "mobType": "MobTypeDragonkin",
+        "stats": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          320,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          54,
+          0,
+          0,
+          3731,
+          0,
+          1428900,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "minBaseDamage": 2601,
+        "damageSpread": 0.5,
+        "swingSpeed": 2,
+        "parryHaste": true,
+        "canCrush": true,
+        "tankIndex": 0
+      }
+    ]
+  },
+  "simOptions": {
+    "iterations": 2000,
+    "randomSeed": "42"
+  },
+  "type": "SimTypeIndividual"
+}

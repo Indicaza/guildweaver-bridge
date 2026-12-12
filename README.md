@@ -326,6 +326,7 @@ Important files/directories include:
 - `bridge-state.json` — synchronization acknowledgements
 - `bridge.lock` — single-instance guard
 - `bridge.log` — background diagnostics
+- `combat/` — combat log read positions and stored encounters (see [COMBAT_LOGS.md](COMBAT_LOGS.md))
 - Windows: `background.vbs`
 - macOS: `background.sh` plus `~/Library/LaunchAgents/com.guildweaver.bridge.plist`
 - Linux: `background.sh` plus `$XDG_CONFIG_HOME/autostart/guildweaver-bridge.desktop` (or `~/.config/autostart/guildweaver-bridge.desktop`)
@@ -342,6 +343,10 @@ Character and quest bridge APIs derive the member from that device credential. T
 Addon and packaged Bridge updates are accepted only after the downloaded artifact matches its published SHA-256 checksum and the staged release metadata matches the expected commit.
 
 Developer self-update is restricted to clean `main` checkouts and fast-forward-only updates from `origin/main`.
+
+## Combat logs
+
+The bridge reads WoW's own combat log files (`_forever_/Logs/WoWCombatLog-*.txt`, written after `/combatlog`), keeps encounters locally and uploads compact summaries. Other players are never identified, raw logs never leave the computer, and WoW's log files are never deleted unless you opt in. `gw combat status|list|show|reparse` inspects it; `combat.*` settings configure it. Details: [COMBAT_LOGS.md](COMBAT_LOGS.md).
 
 ## Farming session transport
 
@@ -363,6 +368,10 @@ The bridge carries `mob_loot` event revisions and `game_item_definition` state r
 
 A base game definition is separate from an equipped/bag item definition. Public filtering happens at the website's dedicated fact projection; the bridge never makes character uploads public. SavedVariables remains schema 4, and no endpoint configuration change is required. Searching the catalog inside the addon is a later downstream-cache feature; the addon does not make HTTP requests.
 
+
+## Local combat simulation (opt-in)
+
+Combat Lab simulations run on this computer, never on the website, with the pinned [wowsims/forever](https://github.com/wowsims/forever) engine (MIT). Nothing is downloaded until you run `gw sim install`. That command downloads the v1.0.38 `wowsimcli` binary and checks its SHA-256 before extracting it. Only level 60 Warriors are supported. See [SIMULATION.md](SIMULATION.md) for what runs, the limits, the `sim` config keys and attribution. Simulation by wowsims.
 
 ## Manual archive commands (site administrators)
 

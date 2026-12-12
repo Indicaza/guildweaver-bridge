@@ -41,6 +41,8 @@ import {
 import { clearCredentials, ensurePaired, pairInBackground } from "./pairing.js";
 import { updateBridgeSource } from "./sourceUpdater.js";
 import { syncOnce } from "./sync.js";
+import { reparseLogFile, runCombatPass } from "./combat/index.js";
+import { runSimCommand, startSimService } from "./sim/commands.js";
 import { isWowRunning } from "./wowProcess.js";
 
 const WOW_PROCESS_POLL_INTERVAL_MS = 5000;
@@ -79,6 +81,7 @@ Usage:
   node src/cli.js background-status [--config path]
   node src/cli.js archive status [--config path]
   node src/cli.js archive pull --dataset DATASET --market KEY --out FILE.json.gz [--cursor CURSOR]
+  node src/cli.js sim [status|install|remove] [--config path]
 
 Commands:
   once                 Update Guildweaver, pair if needed, then sync once.
@@ -89,6 +92,7 @@ Commands:
   background-status    Show whether the background bridge is installed/running.
   archive status       Inspect this computer’s archive authorization and available markets.
   archive pull         Explicitly download one verified batch; never automatic.
+  sim                  Local combat simulation engine (opt-in install); see SIMULATION.md.
 
 A config file is optional. Standard WoW installs and Holdfast production are discovered automatically.
 `);
@@ -135,6 +139,7 @@ async function main() {
     "uninstall-background",
     "background-status",
     "archive",
+    "sim",
   ]);
 
   if (!commands.has(command)) {
@@ -148,6 +153,11 @@ async function main() {
 
   if (command === "archive") {
     await runArchiveCommand(config, args.slice(1));
+    return;
+  }
+
+  if (command === "sim") {
+    await runSimCommand(config, args.slice(1).filter((arg, index, all) => arg !== "--config" && all[index - 1] !== "--config"));
     return;
   }
 
@@ -340,6 +350,21 @@ async function main() {
     }
   };
 
+  // Combat log pass: after the SavedVariables sync, bounded (bytes, time,
+  // one upload batch), due every combat.pollIntervalMs, never throwing.
+  const runCombat = async ({ manual = false, domains = [], previous = null } = {}) => {
+    try {
+      return await runCombatPass(runtimeConfig, {
+        fetchImpl: backpressure.fetch, manual, domains, force: command === "once",
+        upload: manual || (!previous?.transientUploadFailure && backpressure.remainingMs() === 0),
+      });
+    } catch (error) {
+      if (String(error?.message || "").includes("invalid_device_token")) throw error;
+      console.error(`Combat log: ${error.message}`);
+      return { status: "failed" };
+    }
+  };
+
   let syncInFlight = false;
   let reconcileRequested = true;
   let lastStateReconcileAt = 0;
@@ -357,6 +382,7 @@ async function main() {
     try {
       const result = await syncWithRepair({ reconcileState: shouldReconcile });
       if (shouldReconcile) lastStateReconcileAt = Date.now();
+      await runCombat({ previous: result });
       if (result.transientUploadFailure || result.questSyncFailed || result.lootSync === "failed") {
         consecutiveFailures += 1;
         retryAt = Date.now() + Math.max(backpressure.remainingMs(), Math.min(60_000, 2_000 * 2 ** Math.min(consecutiveFailures - 1, 5)) + Math.floor(Math.random() * 2000));
@@ -432,9 +458,14 @@ async function main() {
     const archiveReplication = createReplicationService({ config, log: (message) => console.log(message) });
     try { if (archiveReplication.start()) console.log("Archive replication enabled; syncing in the background."); }
     catch (error) { console.error("Archive replication unavailable: " + error.message); }
+    // Local simulation jobs (src/sim/): own timer, inert until `gw sim install`.
+    let simService = null;
+    try { simService = startSimService(config, { getRuntimeConfig: () => runtimeConfig, fetchImpl: backpressure.fetch, backpressureRemainingMs: backpressure.remainingMs, isWowRunning, log: (message) => console.log(message) }); }
+    catch (error) { console.error("Simulation jobs unavailable: " + error.message); }
 
     const clearWatchTimers = () => {
       void archiveReplication.stop();
+      void simService?.stop();
       clearInterval(syncTimer);
       clearInterval(addonUpdateTimer);
       if (bridgeUpdateTimer) clearInterval(bridgeUpdateTimer);
@@ -509,9 +540,14 @@ async function main() {
         if (operation === "sync") {
           normalizeDomains(args);
           const result = await syncWithRepair({ domains: args, manual: true });
+          result.combat = await runCombat({ manual: true, domains: args });
           result.retryAfterSeconds = Math.ceil(backpressure.remainingMs() / 1000);
           console.log("Manual synchronization complete: " + JSON.stringify(result));
           return result;
+        }
+        if (operation === "combat") {
+          if (args.length !== 2 || args[0] !== "reparse") throw new Error("Use combat reparse FILE");
+          return reparseLogFile(config, args[1], { log: (message) => console.log(message) });
         }
         if (operation === "update") {
           if (args.length !== 1 || !["all", "addon", "bridge"].includes(args[0])) throw new Error("Choose addon, bridge or all");

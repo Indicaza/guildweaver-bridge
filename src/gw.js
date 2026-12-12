@@ -7,6 +7,7 @@ import { readCredentials, openBrowser } from "./pairing.js";
 import { lockedInstanceStatus } from "./instanceLock.js";
 import { packagedRuntime } from "./packageUpdater.js";
 import { runArchiveCommand } from "./archive.js";
+import { runSimCommand } from "./sim/commands.js";
 import { COMMANDS } from "./cli/registry.js";
 import { heading, rows, gold, muted, green, warn, red, loading } from "./cli/output.js";
 import { showLogs, debugEnabled, setDebug } from "./cli/logs.js";
@@ -14,6 +15,7 @@ import { installCli } from "./cli/install.js";
 import { requestAgent } from "./agent.js";
 import { normalizeDomains } from "./domains.js";
 import { diagnose } from "./doctor.js";
+import { runCombatCommand } from "./combat/commands.js";
 import { createArchiveProgress } from "./cli/archiveProgress.js";
 import { createUpdateProgress } from "./cli/updateProgress.js";
 import { completeBridgeUpdate } from "./cli/completeUpdate.js";
@@ -76,12 +78,16 @@ async function main() {
     if (json) console.log(JSON.stringify(result));
     else {
       heading("Synchronization · " + (rest.join(", ") || "all"));
-      rows([["Files", String(result.files)], ["Uploaded", green(String(result.telemetrySent))], ["Skipped", String(result.telemetrySkipped)], ["Deferred", warn(String(result.telemetryDeferred))], ["Failed", result.telemetryFailed ? red(String(result.telemetryFailed)) : "0"], ["Rejected", String(result.telemetryRejected)], ["Unreadable files", String(result.unreadableFiles ?? result.skippedFiles)], ["Validation blocked", String(result.blockedFiles ?? 0)], ["Wishlist", result.lootSync], ["Quest inbox", result.questSyncFailed ? "Failed" : result.questSnapshotUpdated ? "Updated" : "Unchanged"]]);
+      rows([["Files", String(result.files)], ["Uploaded", green(String(result.telemetrySent))], ["Skipped", String(result.telemetrySkipped)], ["Deferred", warn(String(result.telemetryDeferred))], ["Failed", result.telemetryFailed ? red(String(result.telemetryFailed)) : "0"], ["Rejected", String(result.telemetryRejected)], ["Unreadable files", String(result.unreadableFiles ?? result.skippedFiles)], ["Validation blocked", String(result.blockedFiles ?? 0)], ["Wishlist", result.lootSync], ["Quest inbox", result.questSyncFailed ? "Failed" : result.questSnapshotUpdated ? "Updated" : "Unchanged"], ...(result.combat && !["skipped", "disabled"].includes(result.combat.status) ? [["Combat", `${result.combat.encountersStored ?? 0} stored, ${result.combat.upload?.encountersSent ?? 0} uploaded${result.combat.upload?.status === "paused" ? " (website paused)" : ""}`]] : [])]);
       if (result.blockedFiles) console.log(warn("Save is readable but live validation failed. Open WoW and /reload when ready; no blocked telemetry was uploaded."));
       else console.log(muted("WoW must save data with /reload or logout before it can be uploaded."));
     }
     if (!json && result.retryAfterSeconds) console.log(warn("Website busy · retry in " + result.retryAfterSeconds + "s · unsent data remains queued."));
     if (result.telemetryFailed || result.questSyncFailed || result.skippedFiles || result.lootSync === "failed" || result.retryAfterSeconds) process.exitCode = 1;
+    return;
+  }
+  if (command === "combat") {
+    await runCombatCommand(config, rest, { json, requestAgent });
     return;
   }
   if (command === "update") {
@@ -139,6 +145,10 @@ async function main() {
       renderer.finish();
       process.removeListener("SIGINT", interrupt);
     }
+    return;
+  }
+  if (command === "sim") {
+    await runSimCommand(config, rest, { json });
     return;
   }
   if (command === "dev" && ["on", "off", "status"].includes(rest[0]) && rest.length === 1) {

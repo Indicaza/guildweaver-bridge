@@ -7,6 +7,9 @@ import { packagedRuntime } from "./packageUpdater.js";
 import { parseSavedVariables, assertSupportedSavedVariablesSchema, outboundTelemetry } from "./savedVariables.js";
 import { requestAgent } from "./agent.js";
 import { releaseIssue } from "./releaseValidation.js";
+import { combatDiagnostics } from "./combat/index.js";
+import { engineStatus } from "./sim/engineInstall.js";
+import { simSettings } from "./sim/settings.js";
 
 const MAX_SCAN_BYTES = 32 * 1024 * 1024;
 const MAX_FILES = 16;
@@ -17,7 +20,7 @@ function releaseLabel(value) {
 function jsonFile(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
 }
-export async function diagnose(config, { fetchImpl = fetch, request = requestAgent, runtime = packagedRuntime } = {}) {
+export async function diagnose(config, { fetchImpl = fetch, request = requestAgent, runtime = packagedRuntime, simManifest } = {}) {
   const checks = [];
   const add = (name, status, detail) => checks.push({ name, status, detail });
   const bridge = lockedInstanceStatus(config.lockPath);
@@ -66,6 +69,16 @@ export async function diagnose(config, { fetchImpl = fetch, request = requestAge
     const data = response.ok ? await response.json() : null;
     add("Website release", data?.gameRelease === "forever-live" ? "pass" : "fail", data?.gameRelease === "forever-live" ? "Live release confirmed" : "Live release not confirmed (HTTP " + response.status + ")");
   } catch { add("Website release", "fail", "Website unreachable or request timed out"); }
+  try { for (const check of combatDiagnostics(config)) add(check.name, check.status, check.detail); }
+  catch { add("Combat logging", "warn", "Combat log status unavailable"); }
+  try {
+    const sim = simSettings(config);
+    const engine = engineStatus(sim, { verify: true, ...(simManifest ? { manifest: simManifest } : {}) });
+    const label = engine.id + " " + engine.version;
+    if (engine.installed) add("Simulation engine", "pass", label + " installed; binary hash matches install receipt" + (sim.enabled ? "" : "; jobs disabled (sim.enabled = false)"));
+    else if (engine.receipt) add("Simulation engine", "fail", label + ": " + engine.problem + "; run gw sim install");
+    else add("Simulation engine", "info", "Not installed (optional; gw sim install)");
+  } catch { add("Simulation engine", "warn", "Engine status unavailable"); }
   add("Bridge logs", fs.existsSync(config.logPath) ? "pass" : "warn", fs.existsSync(config.logPath) ? "Log present; gw dev logs errors" : "No bridge log found");
   return { schemaVersion: 1, platform: process.platform, architecture: process.arch, checks };
 }
